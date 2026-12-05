@@ -856,9 +856,9 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
       );
       if (!mounted) return;
       setState(() {
-        _loadedEpisodes = volumes
-            .expand((volume) => volume)
-            .toList(growable: false);
+        _loadedEpisodes = withPositionTitles(
+          volumes.expand((volume) => volume).toList(growable: false),
+        );
         _episodesDone = true;
         _syncEpisodes();
       });

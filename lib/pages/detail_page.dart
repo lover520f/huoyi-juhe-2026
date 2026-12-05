@@ -349,6 +349,10 @@ class _DetailPageState extends State<DetailPage> {
       _bookDetail = detail == null ? null : BookDetail.fromPayload(detail);
       _allChapters = directoryFailed
           ? const []
+          : _isVideo
+          ? withPositionTitles(
+              volumes.expand((volume) => volume).toList(growable: false),
+            )
           : volumes.expand((volume) => volume).toList(growable: false);
       _cachedBook = cached;
       _detailError = detail == null && detailResult.error != null

@@ -909,6 +909,39 @@ List<List<Chapter>> parseDirectory(Map<String, dynamic> payload) {
   return volumes;
 }
 
+final _episodeTitleOrdinal = RegExp(r'^第\s*\d+\s*[集章]');
+
+/// Video controls use catalogue positions. Upstream numbered titles can skip
+/// numbers (#559); align their prefix without changing identity or order.
+/// Only entries whose index is known are renumbered; cache-reconstructed
+/// chapters (`hasKnownIndex: false`) keep their stored titles.
+List<Chapter> withPositionTitles(List<Chapter> episodes) {
+  return [
+    for (final (index, episode) in episodes.indexed)
+      if (episode.hasKnownIndex &&
+          _episodeTitleOrdinal.hasMatch(episode.title) &&
+          episode.title.replaceFirst(_episodeTitleOrdinal, '第${index + 1}集') !=
+              episode.title)
+        Chapter(
+          itemId: episode.itemId,
+          title: episode.title.replaceFirst(
+            _episodeTitleOrdinal,
+            '第${index + 1}集',
+          ),
+          volumeName: episode.volumeName,
+          version: episode.version,
+          trailer: episode.trailer,
+          highlight: episode.highlight,
+          disabled: episode.disabled,
+          newlyUpdate: episode.newlyUpdate,
+          vertical: episode.vertical,
+          hasKnownIndex: episode.hasKnownIndex,
+        )
+      else
+        episode,
+  ];
+}
+
 /// Fills in a chapter's missing `version` from the raw `item_data_list` of the
 /// same payload; the bridge-normalized entries omit it entirely.
 Chapter _withVersion(Chapter chapter, Map<String, String> versions) =>

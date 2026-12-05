@@ -1013,4 +1013,40 @@ void main() {
     expect(items.single.categories, ['喜剧']);
     expect(items.single.followerCount, 0);
   });
+
+  test('gapped video catalogue aligns ordinal titles with positions', () {
+    // #559: 上游跳过 17 号，序号 99 实际是 number/title 100。
+    final raw = {
+      'data': {
+        'episodes': [
+          for (var index = 0; index < 120; index++)
+            {
+              'video_id': 'entry-$index',
+              'number': index < 16 ? index + 1 : index + 2,
+              'title': '第${index < 16 ? index + 1 : index + 2}集',
+            },
+        ],
+      },
+    };
+    final parsed = parseDirectory(raw).expand((v) => v).toList();
+    expect(parsed, hasLength(120));
+    expect(parsed[16].itemId, 'entry-16');
+    expect(parsed[98].title, '第100集');
+    final episodes = withPositionTitles(parsed);
+    for (var index = 0; index < episodes.length; index++) {
+      expect(episodes[index].itemId, parsed[index].itemId);
+      expect(episodes[index].title, '第${index + 1}集');
+    }
+    expect(episodes[98].itemId, 'entry-98');
+    // 序号未知的缓存重建章不改标题。
+    final unknown = withPositionTitles([
+      Chapter(
+        itemId: 'cached',
+        title: '第100集',
+        volumeName: '',
+        hasKnownIndex: false,
+      ),
+    ]);
+    expect(unknown.single.title, '第100集');
+  });
 }

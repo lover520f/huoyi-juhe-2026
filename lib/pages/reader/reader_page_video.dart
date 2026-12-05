@@ -65,7 +65,9 @@ extension _ReaderPageVideo on _ReaderPageState {
         );
       });
       final volumes = await parseDirectoryAsync(directory);
-      final episodes = [for (final volume in volumes) ...volume];
+      final episodes = withPositionTitles([
+        for (final volume in volumes) ...volume,
+      ]);
       if (episodes.isEmpty) throw const ApiException('暂无可播放的改编剧集');
       Map<String, dynamic>? saved;
       try {
