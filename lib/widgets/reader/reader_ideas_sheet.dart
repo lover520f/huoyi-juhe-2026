@@ -411,11 +411,17 @@ class _CommentRowState extends State<_CommentRow> {
 
   Future<void> _toggleReplies() async {
     if (_loading) return;
-    // A second tap collapses; the page is kept so reopening is instant.
+    // Loaded replies are kept in memory, so collapsing and reopening does not
+    // issue another request (upstream 38dba3af).
     if (_replies != null) {
       setState(() => _expanded = !_expanded);
       return;
     }
+    await _loadReplies();
+  }
+
+  Future<void> _loadReplies() async {
+    if (_loading) return;
     final loader = widget.replyLoader;
     if (loader == null || comment.id.isEmpty) return;
     setState(() {
@@ -574,6 +580,7 @@ class _CommentRowState extends State<_CommentRow> {
                 if (_expanded && _replies != null) ...[
                   const SizedBox(height: 8),
                   _ReplyList(
+                    key: ValueKey('reader_reply_list_${comment.id}'),
                     page: _replies!,
                     textColor: textColor,
                     mutedColor: mutedColor,
@@ -581,10 +588,20 @@ class _CommentRowState extends State<_CommentRow> {
                 ],
                 if (_failed) ...[
                   const SizedBox(height: 6),
-                  Text(
-                    '回复加载失败，点展开重试',
+                  // A failed load can be retried in place instead of leaving
+                  // a dead-end message (upstream 38dba3af).
+                  TextButton(
                     key: ValueKey('reader_reply_error_${comment.id}'),
-                    style: TextStyle(color: mutedColor, fontSize: 12.5),
+                    onPressed: _loading ? null : _loadReplies,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      minimumSize: const Size(0, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text(
+                      '回复加载失败，点击重试',
+                      style: TextStyle(color: mutedColor, fontSize: 12.5),
+                    ),
                   ),
                 ],
                 const SizedBox(height: 10),
@@ -645,6 +662,7 @@ class _ReplyList extends StatelessWidget {
   final Color mutedColor;
 
   const _ReplyList({
+    super.key,
     required this.page,
     required this.textColor,
     required this.mutedColor,
