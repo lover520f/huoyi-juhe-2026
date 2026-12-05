@@ -52,6 +52,28 @@ class PlayerVideoLayout {
   static const double _minimumSidePanelWidth = 320;
   static const double _minimumSideVideoWidth = 360;
 
+  /// Whether the Flutter window is substantially smaller than its display.
+  ///
+  /// Compare long/short edges so the result is independent of display rotation;
+  /// the 10% margin avoids treating status/navigation-bar insets as freeform.
+  static bool isWindowed({required Size window, required Size display}) {
+    if (!window.width.isFinite ||
+        !window.height.isFinite ||
+        !display.width.isFinite ||
+        !display.height.isFinite ||
+        window.width <= 0 ||
+        window.height <= 0 ||
+        display.width <= 0 ||
+        display.height <= 0) {
+      return false;
+    }
+    final windowLong = math.max(window.width, window.height);
+    final windowShort = math.min(window.width, window.height);
+    final displayLong = math.max(display.width, display.height);
+    final displayShort = math.min(display.width, display.height);
+    return windowLong < displayLong * .9 || windowShort < displayShort * .9;
+  }
+
   /// Both panes need usable space; a short landscape phone is not a tablet.
   static bool canAutoSplitSideways({
     required Size window,
@@ -103,13 +125,16 @@ class PlayerVideoLayout {
   /// (mode 3)，横屏全屏永远居中完整显示；用户令「播放画面默认
   /// 铺满画框、扩展到上下灰白区」后改为**只看 [fillScreen]**：
   /// 撑满开（含默认）就全屏也铺满裁切，撑满关才完整显示。
+  /// 自由窗口（[windowed]，upstream c2c85536）恒完整显示：窗口化时铺满
+  /// 裁切会把画面切到窗口外，先于撑满判定。
   /// [fullScreen] 参数保留只为既有调用方签名不变，不再参与判定；
   /// 官方 #59 的糊化顾虑由用户令覆盖，用户可随时在播放器里切回
   /// 完整画面（存值优先）。
   static VideoFit fitFor({
     required bool fillScreen,
     required bool fullScreen,
-  }) => fillScreen ? VideoFit.fillFrame : VideoFit.contain;
+    bool windowed = false,
+  }) => !windowed && fillScreen ? VideoFit.fillFrame : VideoFit.contain;
 
   /// 面板展开时占整窗的比例。未知尺寸按 16:9 占位，所以跟横版一样给 .64。
   static double panelFractionFor(Size videoSize) =>
