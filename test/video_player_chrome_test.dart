@@ -1075,31 +1075,71 @@ void main() {
     },
   );
 
-  testWidgets('a horizontal drag seeks the episode and consumes the hint', (
-    tester,
-  ) async {
-    // 官方播放页手势层：横滑 = 调进度（映射整集时间轴，拖动中实时 seek）。
-    final player = FakeNativePlayer()..isPlaying = true;
-    var hintConsumed = 0;
-    await tester.pumpWidget(
-      _app(
-        player,
-        showSeekHint: true,
-        onSeekHintConsumed: () => hintConsumed++,
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('左右滑动可调整进度'), findsOneWidget);
-    await tester.drag(
-      find.byKey(const ValueKey('video-surface')),
-      const Offset(120, 0),
-    );
-    await tester.pumpAndSettle();
-    expect(player.calls.where((call) => call.startsWith('seek:')), isNotEmpty);
-    expect(hintConsumed, greaterThan(0));
-    await tester.pumpWidget(const SizedBox.shrink());
-    await player.dispose();
-  });
+  testWidgets(
+    'horizontal surface drag previews relative seek then commits once',
+    (tester) async {
+      final player = FakeNativePlayer()
+        ..isPlaying = true
+        ..currentPosition = const Duration(seconds: 30);
+      var hintConsumed = 0;
+      await tester.pumpWidget(
+        _app(
+          player,
+          shortSeries: true,
+          showSeekHint: true,
+          onSeekHintConsumed: () => hintConsumed++,
+        ),
+      );
+      await tester.pumpAndSettle();
+      player.positions.add(const Duration(seconds: 30));
+      await tester.pump();
+      expect(find.text('左右滑动可调整进度'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('player-fullscreen-pill')));
+      await tester.pump();
+      await _rotateToLandscape(tester);
+
+      final surface = tester.getRect(
+        find.byKey(const ValueKey('video-surface')),
+      );
+      final totalMs = player.duration.inMilliseconds;
+      const base = Duration(seconds: 30);
+      const deltaX = 80.0;
+      final expectedMs =
+          (base.inMilliseconds + deltaX / surface.width * totalMs).round();
+      final seekBar = find.byKey(const ValueKey('landscape-seek'));
+      expect(find.text('00:00:30'), findsOneWidget);
+      expect(tester.widget<StorySeekBar>(seekBar).value, closeTo(.25, .001));
+
+      final gesture = await tester.startGesture(surface.center);
+      await tester.pump();
+      // 落指本身不把中间 x 当成时间轴位置。
+      expect(find.text('00:00:30'), findsOneWidget);
+      expect(tester.widget<StorySeekBar>(seekBar).value, closeTo(.25, .001));
+      expect(player.calls.where((call) => call.startsWith('seek:')), isEmpty);
+
+      await gesture.moveBy(const Offset(20, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(deltaX - 20, 0));
+      await tester.pump();
+      expect(player.calls.where((call) => call.startsWith('seek:')), isEmpty);
+      expect(
+        tester.widget<StorySeekBar>(seekBar).value,
+        closeTo(expectedMs / totalMs, .001),
+      );
+      expect(find.text('00:00:42'), findsOneWidget);
+      expect(hintConsumed, greaterThan(0));
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      final seeks = player.calls
+          .where((call) => call.startsWith('seek:'))
+          .toList();
+      expect(seeks, ['seek:${(expectedMs / 1000).round()}']);
+      expect(hintConsumed, greaterThan(0));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await player.dispose();
+    },
+  );
 
   testWidgets(
     'controls hide, long press restores speed, episode selection works',
