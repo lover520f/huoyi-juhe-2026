@@ -1514,6 +1514,7 @@ class _DramaPageState extends ConsumerState<DramaPage>
       await DramaDownloadSheet.show(
         context,
         seriesId: item.seriesId ?? item.id,
+        kind: item.kind,
         title: item.title,
         cover: item.cover,
         episodes: episodes,

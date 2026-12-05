@@ -196,6 +196,13 @@ abstract interface class AudioDownloadStore {
   ValueListenable<int> get changes;
 }
 
+class CachedAudioBookSummary {
+  const CachedAudioBookSummary(this.book, this.chapters);
+
+  final CachedAudioBook book;
+  final List<CachedAudioChapter> chapters;
+}
+
 /// Hive 实现。箱名 `audio_download_v1`，与短剧箱分开：两者的记录形状、
 /// 目录和删除语义都不同，混箱会让迁移和清理互相牵连。
 class HiveAudioDownloadStore implements AudioDownloadStore {
@@ -398,6 +405,44 @@ class HiveAudioDownloadStore implements AudioDownloadStore {
       if (size is num && size.isFinite && size > 0) bytes += size.toInt();
     }
     return bytes;
+  });
+
+  /// Enumerates the existing chapter records, including orphaned catalogues.
+  Future<List<CachedAudioBookSummary>> books() => _serialize((box) async {
+    final groups = <(String, String), List<CachedAudioChapter>>{};
+    for (final value in box.values) {
+      if (!_isChapter(value)) continue;
+      final key = box.get(_keyKey(value['itemId'], value['toneId']));
+      final chapter = CachedAudioChapter.fromMap(
+        value,
+        keyHex: key is String ? key : '',
+      );
+      if (chapter == null) continue;
+      (groups[(chapter.bookId, chapter.toneId)] ??= []).add(chapter);
+    }
+    return [
+      for (final entry in groups.entries)
+        CachedAudioBookSummary(
+          CachedAudioBook.fromMap(
+                box.get(_bookKey(entry.key.$1, entry.key.$2)),
+              ) ??
+              CachedAudioBook(
+                bookId: entry.key.$1,
+                title: entry.key.$1,
+                cover: '',
+                toneId: entry.key.$2,
+                chapters: [
+                  for (final chapter in entry.value)
+                    Chapter(
+                      itemId: chapter.itemId,
+                      title: chapter.title,
+                      volumeName: '',
+                    ),
+                ],
+              ),
+          entry.value..sort((a, b) => a.index.compareTo(b.index)),
+        ),
+    ];
   });
 
   Future<void> _requireExistingFile(String path, int bytes) async {

@@ -122,17 +122,21 @@ class CachedDrama {
     required this.title,
     required this.cover,
     required List<Chapter> episodes,
+    this.kind,
   }) : episodes = List.unmodifiable(episodes);
 
   final String id;
   final String title;
   final String cover;
   final List<Chapter> episodes;
+  // Older catalogues predate type metadata; the aggregate can consult history.
+  final String? kind;
 
   Map<String, dynamic> toMap() => {
     'id': id,
     'title': title,
     'cover': cover,
+    if (kind != null) 'kind': kind,
     'episodes': [
       for (final (index, episode) in episodes.indexed)
         {'itemId': episode.itemId, 'title': episode.title, 'index': index},
@@ -157,6 +161,9 @@ class CachedDrama {
     if (episodes.isEmpty) return null;
     return CachedDrama(
       id: raw['id'] as String,
+      kind: raw['kind'] == 'manju' || raw['kind'] == 'video'
+          ? raw['kind'] as String
+          : null,
       title: raw['title']?.toString() ?? '未知剧集',
       cover: raw['cover']?.toString() ?? '',
       episodes: episodes,

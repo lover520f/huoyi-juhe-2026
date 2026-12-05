@@ -464,6 +464,91 @@ class ChapterCacheStore implements ChapterCache {
     return books;
   });
 
+  /// Reconcile the catalogue against stored bodies without loading the whole
+  /// chapter box into memory. Only the aggregate tab pays for this scan.
+  Future<List<CachedBookSummary>> verifiedBooks() => _serializeCatalog((
+    catalog,
+  ) async {
+    final name = EncryptedHive.encryptedBoxName(_boxName);
+    final openName = _hive.isBoxOpen(name)
+        ? name
+        : _hive.isBoxOpen(_boxName)
+        ? _boxName
+        : null;
+    LazyBox<dynamic>? lazy;
+    final Box<dynamic>? data = openName == null
+        ? null
+        : _hive.box<dynamic>(openName);
+    if (data == null) {
+      lazy = await EncryptedHive.openLazyBox<dynamic>(
+        _hive,
+        _boxName,
+        keys: _keys,
+        requireEncryption: true,
+      );
+    }
+    try {
+      final chapters = <String, List<Chapter>>{};
+      final sizes = <String, int>{};
+      for (final key in (data?.keys ?? lazy!.keys).toList()) {
+        final parts = _chapterKeyParts(key);
+        if (parts == null) continue;
+        final raw = data != null ? data.get(key) : await lazy!.get(key);
+        if (!_isChapter(raw) ||
+            raw['bookId'] != parts[0] ||
+            raw['chapterId'] != parts[1]) {
+          continue;
+        }
+        (chapters[parts[0]] ??= []).add(
+          Chapter(
+            itemId: parts[1],
+            title: raw['title']?.toString() ?? '',
+            volumeName: '',
+          ),
+        );
+        sizes[parts[0]] =
+            (sizes[parts[0]] ?? 0) + utf8.encode(raw['text'] as String).length;
+      }
+      final ids = {
+        ...chapters.keys,
+        for (final key in catalog.keys)
+          if (key is String && key.startsWith('book:'))
+            key.substring('book:'.length),
+      };
+      final result = <CachedBookSummary>[];
+      for (final id in ids) {
+        final raw = catalog.get('book:$id');
+        final record = raw is Map ? _map(raw) : <String, dynamic>{};
+        final bodies = chapters[id] ?? const <Chapter>[];
+        final saved = CachedBook.fromMap(record);
+        final known =
+            saved?.chapters.map((c) => c.itemId).toSet() ?? <String>{};
+        final book = CachedBook(
+          id: id,
+          title: saved?.title ?? id,
+          cover: saved?.cover ?? '',
+          chapters: [
+            ...?saved?.chapters,
+            ...bodies.where((c) => !known.contains(c.itemId)),
+          ],
+        );
+        record.addAll(book.toMap());
+        record['cachedChapterIds'] = [for (final c in bodies) c.itemId];
+        record['cachedChapterCount'] = bodies.length;
+        record['cachedByteCount'] = sizes[id] ?? 0;
+        // Keep catalogue-only records: manga navigation also owns them.
+        await catalog.put('book:$id', record);
+        if (bodies.isNotEmpty) {
+          result.add(CachedBookSummary(book, _statsOf(record)));
+        }
+      }
+      await catalog.flush();
+      return result;
+    } finally {
+      await lazy?.close();
+    }
+  });
+
   int _bookSortKey(Box<dynamic> box, String key) {
     final raw = box.get(key);
     if (raw is! Map) return 0;

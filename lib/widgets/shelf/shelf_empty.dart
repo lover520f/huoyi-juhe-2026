@@ -163,6 +163,54 @@ class ShelfCollectionEmptyState extends StatelessWidget {
   }
 }
 
+/// 已缓存 tab 空态：本地无 `_archiveNotice`/`GlassPillButton`，按本文件
+/// 现有空态形态（图标砖＋标题＋说明＋动作）等价实现，文案与上游一致。
+class ShelfCachedEmptyState extends StatelessWidget {
+  const ShelfCachedEmptyState({super.key, this.onBrowse});
+  final VoidCallback? onBrowse;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = HomePalette.of(context);
+    return Center(
+      child: HomeEntrance(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _iconBrick(palette, LucideIcons.book_open),
+            const SizedBox(height: _emptyIconGap),
+            Text(
+              '暂无已缓存内容',
+              style: _emptyTitleStyle.copyWith(
+                color: palette.eink ? palette.ink : Colors.white,
+              ),
+            ),
+            const SizedBox(height: _emptyMessageGap),
+            Text(
+              '去书城发现故事，缓存后可离线阅读或收听',
+              style: _mutedMessage(palette),
+            ),
+            const SizedBox(height: 20),
+            if (palette.eink)
+              FilledButton(
+                key: const Key('cached-browse-button'),
+                onPressed: onBrowse,
+                style: _filledActionStyle(palette),
+                child: const Text('去书城找书'),
+              )
+            else
+              MoyiGradientButton(
+                key: const Key('cached-browse-button'),
+                onPressed: onBrowse,
+                label: '去书城找书',
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// 官方通用空态文案（RecyclerBookLayoutV2）：空历史 / 筛选无结果。
 class ShelfEmptyHint extends StatelessWidget {
   final String text;

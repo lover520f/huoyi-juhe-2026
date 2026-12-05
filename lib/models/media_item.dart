@@ -696,6 +696,10 @@ class Chapter {
   final bool disabled;
   final bool newlyUpdate;
 
+  /// 目录序号是否已知：带序号的目录行置 true；从缓存文件反推的集
+  /// （无目录可对）置 false，调用方不得用它做序号对齐。
+  final bool hasKnownIndex;
+
   /// 服务端分集方向（官方 `EpisodeInfo.vertical` / `VideoInfo.vertical`）。
   ///
   /// 播放页「全屏观看」只在 `!isVertical()` 时出现（`wp3/o1.java:301-347`）。
@@ -713,6 +717,7 @@ class Chapter {
     this.highlight = false,
     this.disabled = false,
     this.newlyUpdate = false,
+    this.hasKnownIndex = true,
     this.vertical,
   });
 

@@ -911,7 +911,10 @@ class _AudioPlaybackController extends ChangeNotifier
       if (cached == null) return null;
       // 用同步探测：这一层会在 widget 测试的 fake-async 区域里跑，真异步
       // 文件 I/O 在那里永不完成（CRIT-014 同源）。
-      if (!File(cached.filePath).existsSync()) return null;
+      final stat = File(cached.filePath).statSync();
+      if (stat.type != FileSystemEntityType.file || stat.size != cached.bytes) {
+        return null;
+      }
       return cached.toSource();
     } catch (_) {
       return null;
