@@ -174,17 +174,25 @@ void main() {
     final src = File('lib/main.dart').readAsStringSync();
     // 1. 底部 dock 不再是白底圆角条。
     expect(src.contains('Colors.white.withValues(alpha: 0.82)'), isFalse);
-    // 2. 非短剧 tab 的 dock 填实色深紫 moyiSheetFill。
-    expect(src.contains(': moyiSheetFill),'), isTrue);
-    // 3. 壳层画布（透明 AppBar 透出的底）是实色深紫。
+    // 2. 非短剧 tab 的 dock：未选配色主题时填实色深紫 moyiSheetFill；
+    // 选了主题走主题 dock 色（AppNavColors.dockColor）。
     expect(
-      src.contains('backgroundColor: eink ? null : moyiSheetFill,'),
+      src.contains('themedDock ? navColors!.dockColor : moyiSheetFill'),
+      isTrue,
+    );
+    // 3. 壳层画布（透明 AppBar 透出的底）：未选配色主题时是实色深紫。
+    expect(
+      src.contains('themeConfig == null\n                  ? moyiSheetFill'),
       isTrue,
     );
     // 4. dock 深色判定不再只看深色外观 / 短剧视频流，墨水屏除外一律深底。
     expect(src.contains('final glassDark = !eink || isDark || dramaOnVideo;'), isTrue);
-    // 5. 系统导航栏底色也不再是浅色画布色。
-    expect(src.contains('(eink ? palette.canvas : moyiSheetFill),'), isTrue);
+    // 5. 系统导航栏底色也不再是浅色画布色：未选配色主题时回落
+    // moyiSheetFill，选了主题走主题面色。
+    expect(
+      src.contains('? themeConfig.surfaceColor\n                                        : moyiSheetFill'),
+      isTrue,
+    );
   });
 
   testWidgets('预览：顶栏 + 底部导航（深紫底、白字、金色选中）', (tester) async {

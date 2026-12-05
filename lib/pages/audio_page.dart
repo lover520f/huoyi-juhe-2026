@@ -184,15 +184,11 @@ class AudioExtras {
 }
 
 typedef AudioExtrasLoader = Future<AudioExtras> Function(String bookId);
-typedef SubtitleLoader = Future<SubtitleTrack> Function(
-  String itemId,
-  String toneId,
-);
+typedef SubtitleLoader =
+    Future<SubtitleTrack> Function(String itemId, String toneId);
 
-typedef TimePointLoader = Future<AudioTimeTrack> Function(
-  String itemId,
-  String toneId,
-);
+typedef TimePointLoader =
+    Future<AudioTimeTrack> Function(String itemId, String toneId);
 
 /// 展开态正文加载器：`itemId` 是原著章节 id（时间点里的 `novel_item_id`）。
 typedef ChapterContentLoader = Future<ChapterContent> Function(String itemId);
@@ -1070,9 +1066,9 @@ class _AudioPageState extends State<AudioPage> {
             // 请求，也保证两处看到的正文一致。
             chapterLoader: widget.contentLoader == null
                 ? null
-                : (chapter) async =>
-                      (await widget.contentLoader!(chapter.itemId))
-                          .toCacheText(),
+                : (chapter) async => (await widget.contentLoader!(
+                    chapter.itemId,
+                  )).toCacheText(),
           ),
         ),
       );
@@ -1084,8 +1080,9 @@ class _AudioPageState extends State<AudioPage> {
   }
 
   void _showReadAlongUnavailable(String message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   /// 当前主播的上游标签（形如 `主播：老恒`），供真人讲书页头那一行使用。
@@ -1201,7 +1198,7 @@ class _AudioPageState extends State<AudioPage> {
       return Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const SizedBox.square(
+          SizedBox.square(
             dimension: 13,
             child: CircularProgressIndicator(
               strokeWidth: 2,
@@ -1508,8 +1505,9 @@ class _AudioPageState extends State<AudioPage> {
                           width: 38,
                           height: 38,
                           decoration: BoxDecoration(
-                            color: const Color(0xFF10B981)
-                                .withValues(alpha: 0.12),
+                            color: const Color(
+                              0xFF10B981,
+                            ).withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: const Icon(
@@ -1557,8 +1555,9 @@ class _AudioPageState extends State<AudioPage> {
                           width: 38,
                           height: 38,
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF59E0B)
-                                .withValues(alpha: 0.12),
+                            color: const Color(
+                              0xFFF59E0B,
+                            ).withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: const Icon(
@@ -1622,8 +1621,9 @@ class _AudioPageState extends State<AudioPage> {
                             width: 38,
                             height: 38,
                             decoration: BoxDecoration(
-                              color: const Color(0xFF8B5CF6)
-                                  .withValues(alpha: 0.12),
+                              color: const Color(
+                                0xFF8B5CF6,
+                              ).withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: const Icon(
@@ -1713,8 +1713,9 @@ class _AudioPageState extends State<AudioPage> {
       );
     } catch (_) {
       if (!mounted || c._closed) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('暂时无法切换声音，请稍后重试')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('暂时无法切换声音，请稍后重试')));
     }
   }
 
@@ -1755,8 +1756,9 @@ class _AudioPageState extends State<AudioPage> {
       );
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('暂时无法打开作品，请稍后重试')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('暂时无法打开作品，请稍后重试')));
     } finally {
       await c._restoreAfterRoute(suspended);
       c._update(() => c._switchingVersion = false);
@@ -1865,7 +1867,7 @@ class _AudioCommentsSheetState extends State<_AudioCommentsSheet> {
       );
     }
     if (page == null) {
-      return const Center(
+      return Center(
         child: CircularProgressIndicator(color: HomePalette.accent),
       );
     }
@@ -1888,7 +1890,7 @@ class _AudioCommentsSheetState extends State<_AudioCommentsSheet> {
     padding: const EdgeInsets.symmetric(vertical: 12),
     child: Center(
       child: _loadingMore
-          ? const SizedBox.square(
+          ? SizedBox.square(
               dimension: 16,
               child: CircularProgressIndicator(
                 strokeWidth: 2,

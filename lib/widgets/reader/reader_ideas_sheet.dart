@@ -484,11 +484,7 @@ class _CommentRowState extends State<_CommentRow> {
           AnimatedRotation(
             turns: open ? 0.5 : 0,
             duration: const Duration(milliseconds: 160),
-            child: Icon(
-              LucideIcons.chevron_down,
-              size: 13,
-              color: mutedColor,
-            ),
+            child: Icon(LucideIcons.chevron_down, size: 13, color: mutedColor),
           ),
         ],
       ),
@@ -551,7 +547,7 @@ class _CommentRowState extends State<_CommentRow> {
                     ),
                     if (widget.byBookAuthor) ...[
                       const SizedBox(width: 5),
-                      const Text(
+                      Text(
                         '作者',
                         style: TextStyle(
                           color: HomePalette.accent,

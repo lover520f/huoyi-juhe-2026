@@ -172,9 +172,7 @@ class _HongguoDiscoveryPageState extends State<HongguoDiscoveryPage> {
   void _openRank() {
     Navigator.push(
       context,
-      MaterialPageRoute<void>(
-        builder: (_) => HongguoRankPage(client: _client),
-      ),
+      MaterialPageRoute<void>(builder: (_) => HongguoRankPage(client: _client)),
     );
   }
 
@@ -259,16 +257,12 @@ class _HongguoDiscoveryPageState extends State<HongguoDiscoveryPage> {
                 if (_topics.isNotEmpty)
                   _chipRow(
                     key: const Key('hongguo_topics'),
-                    labels: [
-                      '全部题材',
-                      for (final topic in _topics) topic.label,
-                    ],
+                    labels: ['全部题材', for (final topic in _topics) topic.label],
                     selectedIndex: _topicId.isEmpty
                         ? 0
                         : _topics.indexWhere((t) => t.id == _topicId) + 1,
-                    onSelect: (index) => _selectTopic(
-                      index == 0 ? '' : _topics[index - 1].id,
-                    ),
+                    onSelect: (index) =>
+                        _selectTopic(index == 0 ? '' : _topics[index - 1].id),
                     semanticPrefix: '题材',
                   ),
                 Expanded(child: _body()),
@@ -310,7 +304,7 @@ class _HongguoDiscoveryPageState extends State<HongguoDiscoveryPage> {
 
   Widget _body() {
     if (_loading) {
-      return const Center(
+      return Center(
         child: CircularProgressIndicator(color: HomePalette.accent),
       );
     }
@@ -361,7 +355,7 @@ class _HongguoDiscoveryPageState extends State<HongguoDiscoveryPage> {
         itemCount: _items.length + (_loadingMore ? 1 : 0),
         itemBuilder: (context, index) {
           if (index >= _items.length) {
-            return const Center(
+            return Center(
               child: CircularProgressIndicator(color: HomePalette.accent),
             );
           }
@@ -412,9 +406,9 @@ class _DiscoveryCard extends StatelessWidget {
                     item: mediaItem,
                     cacheWidth:
                         (MediaQuery.sizeOf(context).width /
-                                    3 *
-                                    MediaQuery.devicePixelRatioOf(context))
-                                .ceil(),
+                                3 *
+                                MediaQuery.devicePixelRatioOf(context))
+                            .ceil(),
                   ),
                 ),
                 Positioned(

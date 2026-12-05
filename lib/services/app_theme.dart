@@ -2,6 +2,20 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 
+import 'app_theme_config.dart';
+
+/// 选配色主题的统一入口：落盘＋即时生效，并把深浅通知器同步到该主题
+/// 的亮度，让仍按 isDarkAppearance 取值的老读者与视觉一致。fanrenAuto
+/// 不碰深浅（由主题模式选择器自己管）。
+Future<bool> applyAppThemeMode(AppThemeMode mode) async {
+  final saved = await AppThemeModeStore.instance.select(mode);
+  if (!mode.isFanrenAuto) {
+    final config = AppThemeConfig.forTheme(mode);
+    themeModeNotifier.value = config.isDark ? ThemeMode.dark : ThemeMode.light;
+  }
+  return saved;
+}
+
 /// Persisted theme-mode preference key: 'theme_mode' = 'light'|'dark'|'system'.
 /// 墨水屏是第四种外观，单独存 [einkModeKey]。
 const themeModeKey = 'theme_mode';
@@ -350,8 +364,18 @@ class AppTheme {
     bool einkMode = false,
     bool oledMode = false,
     AppBackground? background,
+    AppThemeConfig? config,
+    bool transparentScaffold = false,
   }) {
     if (einkMode) return _createEinkTheme();
+    if (config != null) {
+      return _createConfigTheme(
+        config,
+        oledMode: oledMode,
+        background: background ?? const AppBackground(id: 'default'),
+        transparentScaffold: transparentScaffold,
+      );
+    }
     final isDark = brightness == Brightness.dark;
     // OLED 纯黑只在深色下成立；浅色模式忽略该开关。
     final oled = oledMode && isDark;
@@ -392,16 +416,20 @@ class AppTheme {
       brightness: brightness,
       primary: primary,
       onPrimary: Colors.white,
-      primaryContainer:
-          isDark ? const Color(0xFF3D2F0A) : const Color(0xFFF5E9C8),
-      onPrimaryContainer:
-          isDark ? const Color(0xFFFFE9A8) : const Color(0xFF3D2F00),
+      primaryContainer: isDark
+          ? const Color(0xFF3D2F0A)
+          : const Color(0xFFF5E9C8),
+      onPrimaryContainer: isDark
+          ? const Color(0xFFFFE9A8)
+          : const Color(0xFF3D2F00),
       secondary: isDark ? const Color(0xFF5BD6A0) : const Color(0xFF1E9E6A),
       onSecondary: Colors.white,
-      secondaryContainer:
-          isDark ? const Color(0xFF14382C) : const Color(0xFFDDF3E8),
-      onSecondaryContainer:
-          isDark ? const Color(0xFFC2F0D8) : const Color(0xFF0A3D28),
+      secondaryContainer: isDark
+          ? const Color(0xFF14382C)
+          : const Color(0xFFDDF3E8),
+      onSecondaryContainer: isDark
+          ? const Color(0xFFC2F0D8)
+          : const Color(0xFF0A3D28),
       tertiary: isDark ? const Color(0xFF7DB3EC) : const Color(0xFF4A90D9),
       onTertiary: Colors.white,
       surface: surface,
@@ -423,15 +451,22 @@ class AppTheme {
       outlineVariant: oled ? const Color(0xFF3F3F47) : line,
       error: isDark ? const Color(0xFFFFB4AB) : const Color(0xFFBA1A1A),
       onError: isDark ? const Color(0xFF690005) : Colors.white,
-      errorContainer:
-          isDark ? const Color(0xFF93000A) : const Color(0xFFFFDAD6),
-      onErrorContainer:
-          isDark ? const Color(0xFFFFDAD6) : const Color(0xFF410002),
+      errorContainer: isDark
+          ? const Color(0xFF93000A)
+          : const Color(0xFFFFDAD6),
+      onErrorContainer: isDark
+          ? const Color(0xFFFFDAD6)
+          : const Color(0xFF410002),
     );
 
     return ThemeData(
       colorScheme: scheme,
       useMaterial3: true,
+      extensions: [
+        AppThemeConfig.forTheme(
+          isDark ? AppThemeMode.fanrenGold : AppThemeMode.fanrenGoldLight,
+        ),
+      ],
       scaffoldBackgroundColor: scaffoldBg,
       canvasColor: chromeBg,
       appBarTheme: AppBarTheme(
@@ -470,11 +505,7 @@ class AppTheme {
           fontWeight: FontWeight.w600,
           color: ink,
         ),
-        contentTextStyle: TextStyle(
-          fontSize: 14,
-          color: muted,
-          height: 1.4,
-        ),
+        contentTextStyle: TextStyle(fontSize: 14, color: muted, height: 1.4),
       ),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: surface,
@@ -486,11 +517,7 @@ class AppTheme {
         dragHandleColor: line,
         dragHandleSize: const Size(36, 4),
       ),
-      dividerTheme: DividerThemeData(
-        color: line,
-        thickness: 0.6,
-        space: 1,
-      ),
+      dividerTheme: DividerThemeData(color: line, thickness: 0.6, space: 1),
       listTileTheme: ListTileThemeData(
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
         dense: false,
@@ -499,16 +526,234 @@ class AppTheme {
           fontWeight: FontWeight.w500,
           color: ink,
         ),
-        subtitleTextStyle: TextStyle(
-          fontSize: 12.5,
-          color: muted,
-        ),
+        subtitleTextStyle: TextStyle(fontSize: 12.5, color: muted),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        backgroundColor:
-            isDark ? const Color(0xFF2C2C30) : const Color(0xFF2C2825),
+        backgroundColor: isDark
+            ? const Color(0xFF2C2C30)
+            : const Color(0xFF2C2825),
+        contentTextStyle: const TextStyle(fontSize: 13, color: Colors.white),
+      ),
+    );
+  }
+
+  /// 令牌路径：选了配色主题时整套 Material 按源头 §2.2 派生映射从
+  /// [config] 生成。组件形状（圆角/字号）沿凡人自家体系，颜色全走令牌。
+  static ThemeData _createConfigTheme(
+    AppThemeConfig config, {
+    required bool oledMode,
+    required AppBackground background,
+    required bool transparentScaffold,
+  }) {
+    final isDark = config.isDark;
+    // OLED 纯黑只在深色主题下成立（与老路同规矩）。
+    final oled = oledMode && isDark;
+    final surface = oled ? const Color(0xFF0C0C0E) : config.surfaceColor;
+    final bgBase = config.backgroundColor;
+    final presetColor = background.presetColor;
+    final scaffoldBg = background.isImage || transparentScaffold
+        ? Colors.transparent
+        : (presetColor ?? bgBase);
+    final chromeBg = presetColor ?? bgBase;
+    final ink = config.textPrimary;
+    final muted = config.textSecondary;
+
+    var scheme = ColorScheme.fromSeed(
+      seedColor: config.primaryColor,
+      brightness: config.brightness,
+    );
+    scheme = scheme.copyWith(
+      primary: config.primaryColor,
+      onPrimary: config.selectedText,
+      secondary: config.secondaryColor,
+      tertiary: config.secondaryColor,
+      surface: surface,
+      onSurface: ink,
+      onSurfaceVariant: muted,
+      outline: config.dividerColor,
+      outlineVariant: config.dividerColor,
+      primaryContainer: Color.lerp(
+        config.primaryColor,
+        bgBase,
+        isDark ? 0.72 : 0.82,
+      ),
+      onPrimaryContainer: ink,
+      surfaceContainerLowest: oled ? Colors.black : bgBase,
+      surfaceContainerLow: oled
+          ? const Color(0xFF121215)
+          : Color.lerp(surface, bgBase, 0.35),
+      surfaceContainer: oled
+          ? const Color(0xFF17171A)
+          : Color.lerp(surface, bgBase, 0.55),
+      surfaceContainerHigh: oled
+          ? const Color(0xFF1F1F23)
+          : Color.lerp(surface, bgBase, 0.7),
+      surfaceContainerHighest: oled
+          ? const Color(0xFF27272C)
+          : Color.lerp(surface, bgBase, 0.8),
+    );
+
+    return ThemeData(
+      colorScheme: scheme,
+      useMaterial3: true,
+      brightness: config.brightness,
+      extensions: [config],
+      scaffoldBackgroundColor: scaffoldBg,
+      canvasColor: chromeBg,
+      appBarTheme: AppBarTheme(
+        backgroundColor: chromeBg,
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        elevation: 0,
+        centerTitle: true,
+        titleTextStyle: TextStyle(
+          fontSize: 17,
+          fontWeight: FontWeight.w600,
+          color: ink,
+          letterSpacing: -0.2,
+        ),
+        iconTheme: IconThemeData(size: 22, color: ink),
+      ),
+      cardTheme: CardThemeData(
+        color: surface,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: config.cardBorderColor, width: 0.6),
+        ),
+        clipBehavior: Clip.antiAlias,
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(22),
+          side: BorderSide(color: config.dividerColor, width: 0.6),
+        ),
+        titleTextStyle: TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w600,
+          color: ink,
+        ),
+        contentTextStyle: TextStyle(fontSize: 14, color: muted, height: 1.4),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: surface,
+        elevation: 12,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        textStyle: TextStyle(fontSize: 14, color: ink),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: surface,
+        modalBackgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        dragHandleColor: config.dividerColor,
+        dragHandleSize: const Size(36, 4),
+      ),
+      dividerTheme: DividerThemeData(
+        color: config.dividerColor,
+        thickness: 0.6,
+        space: 1,
+      ),
+      listTileTheme: ListTileThemeData(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+        dense: false,
+        iconColor: muted,
+        titleTextStyle: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+          color: ink,
+        ),
+        subtitleTextStyle: TextStyle(fontSize: 12.5, color: muted),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: config.unselectedBg,
+        selectedColor: config.selectedBg,
+        checkmarkColor: config.selectedText,
+        labelStyle: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: ink,
+        ),
+        secondaryLabelStyle: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: config.selectedText,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        side: BorderSide.none,
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: config.unselectedBg,
+        hintStyle: TextStyle(color: muted),
+        prefixIconColor: muted,
+        suffixIconColor: muted,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 11,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: config.primaryColor, width: 0.8),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: config.primaryColor,
+          foregroundColor: config.selectedText,
+          shape: const StadiumBorder(),
+          minimumSize: const Size(64, 50),
+          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: ink,
+          side: BorderSide(color: config.dividerColor),
+          shape: const StadiumBorder(),
+          minimumSize: const Size(64, 44),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: config.primaryColor,
+          shape: const StadiumBorder(),
+        ),
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: config.primaryColor,
+        linearTrackColor: Colors.transparent,
+        circularTrackColor: Colors.transparent,
+      ),
+      navigationRailTheme: NavigationRailThemeData(
+        backgroundColor: bgBase,
+        selectedIconTheme: IconThemeData(color: config.primaryColor),
+        unselectedIconTheme: IconThemeData(color: muted),
+        selectedLabelTextStyle: TextStyle(color: config.primaryColor),
+        unselectedLabelTextStyle: TextStyle(color: muted),
+        indicatorColor: Colors.transparent,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        backgroundColor: isDark
+            ? const Color(0xFF2C2C2E)
+            : const Color(0xFF1C1C1E),
         contentTextStyle: const TextStyle(fontSize: 13, color: Colors.white),
       ),
     );

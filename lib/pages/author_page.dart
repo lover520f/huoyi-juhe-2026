@@ -124,9 +124,7 @@ class _AuthorPageState extends State<AuthorPage> {
       return ListView(
         children: [
           const SizedBox(height: 80),
-          const Center(
-            child: CircularProgressIndicator(color: HomePalette.accent),
-          ),
+          Center(child: CircularProgressIndicator(color: HomePalette.accent)),
         ],
       );
     }

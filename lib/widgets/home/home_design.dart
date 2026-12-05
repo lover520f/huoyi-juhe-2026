@@ -2,7 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
 import '../../services/app_theme.dart';
+import '../../services/app_theme_config.dart';
 import '../series_detail/moyi_detail_theme.dart';
+
+/// 当前选中的配色主题令牌；fanrenAuto（未选主题）时为 null，各取色点
+/// 回落凡人金老值，存量观感一字不变。
+AppThemeConfig? activeThemeConfig() {
+  final mode = AppThemeModeStore.instance.value;
+  return mode.isFanrenAuto ? null : AppThemeConfig.forTheme(mode);
+}
 
 /// 凡人修仙传主题：仙侠配色，三张参考图全融进来——①游戏主界面（深蓝底+
 /// 金字金光）；②韩立官方图（蓝天+绿色灵气+金字）；③剑修职业页（浅蓝白
@@ -11,14 +19,26 @@ import '../series_detail/moyi_detail_theme.dart';
 /// 图标）。深色下画布与卡片染成深蓝紫，浅色走浅蓝白雾气底，金与青绿只做
 /// 点缀。
 class HomePalette {
-  /// 金：主品牌色，浅色按钮 / 选中态 / 进度条 / 高亮用它。
-  static const accent = Color(0xFF9C7C1C);
+  static const _legacyAccent = Color(0xFF9C7C1C);
+  static const _legacyAccentStrong = Color(0xFF7A5F14);
+  static const _legacyAccentDark = Color(0xFFD4AF37);
+
+  /// 金：主品牌色，浅色按钮 / 选中态 / 进度条 / 高亮用它。选了配色主题
+  /// 后 = 该主题主色（主题切换的全局接线点：全树约 50 处静态引用都经
+  /// 这里跟随）；未选主题时是凡人金老值。
+  static Color get accent => activeThemeConfig()?.primaryColor ?? _legacyAccent;
 
   /// 深金：浅色下需要比主金更深一档的文字 / 描边用它。
-  static const accentStrong = Color(0xFF7A5F14);
+  static Color get accentStrong {
+    final config = activeThemeConfig();
+    if (config == null) return _legacyAccentStrong;
+    return Color.lerp(config.primaryColor, Colors.black, 0.22) ??
+        config.primaryColor;
+  }
 
   /// 亮金：深色下金字 / 金线用它，在深蓝紫底上比主金更亮、读得清。
-  static const accentDark = Color(0xFFD4AF37);
+  static Color get accentDark =>
+      activeThemeConfig()?.primaryColor ?? _legacyAccentDark;
   final bool dark;
 
   /// #15/#9：墨水屏时所有纸面 / 文字 / 线条退化为纯黑白。accent 静态常量
@@ -30,6 +50,10 @@ class HomePalette {
   final bool oled;
 
   const HomePalette(this.dark, {this.eink = false, this.oled = false});
+
+  /// 选中的配色主题令牌（未选主题为 null）。各取色 getter 在 eink /
+  /// 背景预设 / OLED 之后、凡人金老值之前先问它。
+  AppThemeConfig? get themeConfig => activeThemeConfig();
 
   factory HomePalette.of(BuildContext context) => HomePalette(
     Theme.of(context).brightness == Brightness.dark,
@@ -49,6 +73,8 @@ class HomePalette {
     final preset = bg.presetColor;
     if (preset != null) return preset;
     if (oled && dark) return Colors.black;
+    final config = themeConfig;
+    if (config != null) return config.backgroundColor;
     // 深色画布染成深蓝紫（图标背景 #323464 一系，游戏主界面深蓝底），
     // 浅色走浅蓝白雾气底（剑修页雾气，#EAF2F8），不再是纯白 / 中性灰。
     return dark ? const Color(0xFF1E1D38) : const Color(0xFFEAF2F8);
@@ -57,27 +83,36 @@ class HomePalette {
   Color get surface {
     if (eink) return Colors.white;
     if (oled && dark) return const Color(0xFF0C0C0E);
+    final config = themeConfig;
+    if (config != null) return config.surfaceColor;
     return dark ? const Color(0xFF262543) : Colors.white;
   }
 
   Color get ink => eink
       ? Colors.black
-      : (dark ? const Color(0xFFF5F1EB) : const Color(0xFF262522));
+      : (themeConfig?.textPrimary ??
+            (dark ? const Color(0xFFF5F1EB) : const Color(0xFF262522)));
   Color get muted => eink
       ? Colors.black
-      : (dark ? const Color(0xFFA7A39E) : const Color(0xFF706C66));
-  Color get accentText =>
-      eink ? Colors.black : (dark ? accentDark : accentStrong);
+      : (themeConfig?.textSecondary ??
+            (dark ? const Color(0xFFA7A39E) : const Color(0xFF706C66)));
+  Color get accentText => eink
+      ? Colors.black
+      : (themeConfig?.primaryColor ?? (dark ? accentDark : accentStrong));
 
   Color get soft {
     if (eink) return Colors.white;
     if (oled && dark) return const Color(0xFF141417);
+    final config = themeConfig;
+    if (config != null) return config.unselectedBg;
     return dark ? const Color(0xFF232240) : const Color(0xFFEAF2F8);
   }
 
   Color get line {
     if (eink) return Colors.black;
     if (oled && dark) return const Color(0xFF2E2E34);
+    final config = themeConfig;
+    if (config != null) return config.dividerColor;
     return dark ? const Color(0xFF3A3860) : const Color(0xFFD8E2EC);
   }
 
@@ -85,12 +120,14 @@ class HomePalette {
   /// （res/values/colors.xml），暗色下用 surface。
   Color get searchBar => eink
       ? Colors.white
-      : (dark ? const Color(0xFF2A2950) : const Color(0xFFFFFFFF));
+      : (themeConfig?.surfaceColor ??
+            (dark ? const Color(0xFF2A2950) : const Color(0xFFFFFFFF)));
 
   /// 官方搜索框提示字色 `skin_color_search_bar_text_v3_light` = #66000000。
   Color get searchBarText => eink
       ? Colors.black
-      : (dark ? const Color(0xFF8E8A85) : const Color(0x66000000));
+      : (themeConfig?.textSecondary ??
+            (dark ? const Color(0xFF8E8A85) : const Color(0x66000000)));
 
   /// 官方正文次级色 `skin_color_gray_40_light` = **#66000000**（60% 黑）。
   ///
@@ -99,7 +136,8 @@ class HomePalette {
   /// 暗色下按同一「次级」语义给 60% 白。
   Color get body => eink
       ? Colors.black
-      : (dark ? const Color(0x99FFFFFF) : const Color(0x66000000));
+      : (themeConfig?.textPrimary.withValues(alpha: 0.6) ??
+            (dark ? const Color(0x99FFFFFF) : const Color(0x66000000)));
 }
 
 /// 底部弹层（bottom sheet）的底色。
@@ -110,16 +148,21 @@ class HomePalette {
 Color homeSheetColor(HomePalette palette) =>
     // 魔蚁深紫只在常规外观下用：墨水屏要纯白、OLED 深色要近黑 surface，
     // 这两档画成深紫会丢掉省电/纯黑白的本意（见 audio_page_test 弹层断言）。
-    palette.eink || (palette.oled && palette.dark)
-        ? palette.surface
-        : moyiSheetFill;
+    // 选了配色主题时弹层跟主题面色走，不再压魔蚁深紫。
+    palette.eink ||
+        (palette.oled && palette.dark) ||
+        palette.themeConfig != null
+    ? palette.surface
+    : moyiSheetFill;
 
 /// 弹层里成组的卡片：深色下比 [homeSheetColor] 再错一档（字段色），
 /// 浅色仍是白卡。
 Color homeSheetCardColor(HomePalette palette) =>
-    palette.eink || (palette.oled && palette.dark)
-        ? palette.soft
-        : moyiSheetCardFill;
+    palette.eink ||
+        (palette.oled && palette.dark) ||
+        palette.themeConfig != null
+    ? palette.soft
+    : moyiSheetCardFill;
 
 /// 弹层上缘的一圈发丝线：OLED 下画布与浮层都是近黑，没有它边界仍不明显。
 ///

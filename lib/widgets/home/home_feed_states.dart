@@ -195,7 +195,7 @@ class HomeFeedError extends StatelessWidget {
               color: moyiDarkCardFill,
               borderRadius: BorderRadius.circular(20),
             ),
-            child: const Icon(
+            child: Icon(
               LucideIcons.cloud_off,
               size: 30,
               color: HomePalette.accent,

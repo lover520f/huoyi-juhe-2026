@@ -51,7 +51,7 @@ class AudioSkipPointsRows extends StatelessWidget {
               ListTile(
                 title: Text(value == 0 ? '关闭（不跳过）' : '$value 秒'),
                 trailing: value == current
-                    ? const Icon(LucideIcons.check, color: HomePalette.accent)
+                    ? Icon(LucideIcons.check, color: HomePalette.accent)
                     : null,
                 onTap: () => Navigator.pop(context, value),
               ),

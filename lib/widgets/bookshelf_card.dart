@@ -96,7 +96,7 @@ class _ProgressBadge extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 26),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
+          gradient: LinearGradient(
             colors: [HomePalette.accent, Color(0xFFE4432E)],
           ),
           borderRadius: BorderRadius.circular(4),

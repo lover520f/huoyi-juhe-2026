@@ -40,6 +40,7 @@ import 'pages/bottom_nav_manage_page.dart';
 import 'services/app_log.dart';
 import 'services/bottom_nav_prefs.dart';
 import 'services/app_theme.dart';
+import 'services/app_theme_config.dart';
 import 'services/audio_download_store.dart';
 import 'services/audio_floating_routes.dart';
 import 'services/drama_cache_preferences.dart';
@@ -352,6 +353,15 @@ Future<void> _initializeLocalData() async {
       sp.getString(backgroundKey),
       sp.getString(backgroundImageKey),
     );
+    // 配色主题：读不到退化为 fanrenAuto（存量观感）；选过主题时把深浅
+    // 通知器同步到该主题的亮度，首帧起视觉与老读者取值一致。
+    await AppThemeModeStore.instance.load();
+    final savedThemeMode = AppThemeModeStore.instance.value;
+    if (!savedThemeMode.isFanrenAuto) {
+      themeModeNotifier.value = AppThemeConfig.forTheme(savedThemeMode).isDark
+          ? ThemeMode.dark
+          : ThemeMode.light;
+    }
     // 播放页布局（短剧上下分屏/左右分栏）同样是可选偏好：读不到退化为
     // 沉浸式，不阻塞启动。
     PlayerLayoutPreferences.mode.value = PlayerLayoutPreferences.decode(
@@ -432,12 +442,25 @@ class _FqAppState extends State<FqApp> {
               listenable: Listenable.merge([
                 oledModeNotifier,
                 backgroundNotifier,
+                AppThemeModeStore.instance,
               ]),
               builder: (context, _) {
                 final oled = oledModeNotifier.value;
                 final background = backgroundNotifier.value;
                 // 墨水屏强制浅色纯黑白：深色反白在墨水屏上残影最重。
                 final effectiveMode = eink ? ThemeMode.light : mode;
+                // 配色主题：选了主题走令牌路径（亮度由主题定），
+                // fanrenAuto 走原来的深浅模式老路。
+                final appThemeMode = AppThemeModeStore.instance.value;
+                final themeConfig = appThemeMode.isFanrenAuto
+                    ? null
+                    : AppThemeConfig.forTheme(appThemeMode);
+                // 主题渐变底：背景在默认档且主题带渐变时，脚手架改
+                // 透明、builder 在正文下铺渐变层（与图片背景同构）。
+                final gradientActive =
+                    !eink &&
+                    background.isDefault &&
+                    themeConfig?.backgroundGradient != null;
                 return MaterialApp(
                   navigatorKey: _navigatorKey,
                   navigatorObservers: [_audioRoutes],
@@ -489,24 +512,59 @@ class _FqAppState extends State<FqApp> {
                         ],
                       );
                     }
+                    // 主题渐变底：正文下铺主题渐变层（脚手架已透明）。
+                    if (gradientActive) {
+                      return Stack(
+                        children: [
+                          Positioned.fill(
+                            child: Container(
+                              decoration: BoxDecoration(
+                                gradient: themeConfig!.backgroundGradient,
+                              ),
+                            ),
+                          ),
+                          framed,
+                        ],
+                      );
+                    }
                     return framed;
                   },
                   title: '凡人影视',
                   debugShowCheckedModeBanner: false,
                   // OLED 纯黑只在深色下生效（浅色时 createTheme 直接忽略）。
-                  theme: _theme(
-                    Brightness.light,
-                    eink: eink,
-                    oled: oled,
-                    background: background,
-                  ),
-                  darkTheme: _theme(
-                    Brightness.dark,
-                    eink: eink,
-                    oled: oled,
-                    background: background,
-                  ),
-                  themeMode: effectiveMode,
+                  theme: themeConfig != null
+                      ? _theme(
+                          themeConfig.brightness,
+                          eink: eink,
+                          oled: oled,
+                          background: background,
+                          config: themeConfig,
+                          transparentScaffold: gradientActive,
+                        )
+                      : _theme(
+                          Brightness.light,
+                          eink: eink,
+                          oled: oled,
+                          background: background,
+                        ),
+                  darkTheme: themeConfig != null
+                      ? _theme(
+                          themeConfig.brightness,
+                          eink: eink,
+                          oled: oled,
+                          background: background,
+                          config: themeConfig,
+                          transparentScaffold: gradientActive,
+                        )
+                      : _theme(
+                          Brightness.dark,
+                          eink: eink,
+                          oled: oled,
+                          background: background,
+                        ),
+                  themeMode: themeConfig != null
+                      ? (themeConfig.isDark ? ThemeMode.dark : ThemeMode.light)
+                      : effectiveMode,
                   // 全 App 文案是中文，系统文本菜单（复制/粘贴/全选）与 Material
                   // 内置文案也必须跟着中文：缺 delegates 时一律回退英文（#79）。
                   locale: const Locale('zh', 'CN'),
@@ -530,11 +588,15 @@ class _FqAppState extends State<FqApp> {
     bool eink = false,
     bool oled = false,
     AppBackground? background,
+    AppThemeConfig? config,
+    bool transparentScaffold = false,
   }) => AppTheme.createTheme(
     brightness,
     einkMode: eink,
     oledMode: oled,
     background: background,
+    config: config,
+    transparentScaffold: transparentScaffold,
   );
 }
 
@@ -959,9 +1021,21 @@ class _RootShellState extends State<RootShell> {
       final oled = oledActive();
       // 底栏编辑态（长按页签进入）。
       final editingNav = _editingNav;
+      // 配色主题（选了主题时非空）：外壳 / dock / 底栏按令牌成套换色；
+      // fanrenAuto 为 null，下面各处保持魔蚁深紫老样子一字不变。短剧
+      // 视频流与 OLED 是场景特例，主题色不覆盖它们（themedDock 排除）。
+      final themeConfig = activeThemeConfig();
+      final navColors = themeConfig == null
+          ? null
+          : AppNavColors.forConfig(themeConfig);
+      final themedDock = themeConfig != null && !dramaOnVideo && !oled;
       final navUnselectedColor = eink
           ? Colors.black
-          : (glassDark ? Colors.white.withValues(alpha: 0.65) : palette.muted);
+          : (themedDock
+                ? themeConfig.textSecondary
+                : (glassDark
+                      ? Colors.white.withValues(alpha: 0.65)
+                      : palette.muted));
       final navBar = EditableBottomNavBar(
         tabs: bottomNavTabDefs(_bottomNavPrefs.visibleIds),
         // 当前页页签已被隐藏时 _pageTabIds[_index] 不在可见列表里，
@@ -983,23 +1057,29 @@ class _RootShellState extends State<RootShell> {
         onMove: (id, target) => unawaited(_bottomNavPrefs.move(id, target)),
       );
 
-      // 编辑态工具条：坐在 dock 上方的一条深色圆角条。
+      // 编辑态工具条：坐在 dock 上方的一条深色圆角条（选了主题时跟
+      // dock 一起走主题面色/字色）。
       final navEditBar = Container(
         decoration: BoxDecoration(
-          color: moyiSheetFill,
+          color: themedDock ? themeConfig.surfaceColor : moyiSheetFill,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: Colors.white.withValues(alpha: 0.16),
+            color: themedDock
+                ? navColors!.dockBorder
+                : Colors.white.withValues(alpha: 0.16),
             width: 0.8,
           ),
         ),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
         child: Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
                 '拖动排序 · 点 － 隐藏',
-                style: TextStyle(fontSize: 12.5, color: Colors.white),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: themedDock ? themeConfig.textPrimary : Colors.white,
+                ),
               ),
             ),
             // 「管理」按钮是「我的」页签被隐藏后的后路：移动端设置页入口
@@ -1035,10 +1115,12 @@ class _RootShellState extends State<RootShell> {
               ? const Color(0xFF0C0C0E)
               : (dramaOnVideo
                     ? const Color(0xFF161619).withValues(alpha: 0.72)
-                    : moyiSheetFill),
+                    : (themedDock ? navColors!.dockColor : moyiSheetFill)),
           borderRadius: BorderRadius.circular(28),
           border: Border.all(
-            color: Colors.white.withValues(alpha: 0.16),
+            color: themedDock
+                ? navColors!.dockBorder
+                : Colors.white.withValues(alpha: 0.16),
             width: 0.8,
           ),
         ),
@@ -1050,13 +1132,22 @@ class _RootShellState extends State<RootShell> {
       // 留一条突兀的黑带；短剧只有视频流（推荐）背后是视频，仍用黑。
       // 第 27 轮背景全换补漏：各页已是魔蚁深紫蓝底，系统导航栏底色跟顶栏 /
       // 底部 dock 统一用实色深紫 moyiSheetFill，不再是浅色画布色；墨水屏除外。
-      final lightSystemIcons = eink ? (dramaOnVideo || isDark) : true;
+      final lightSystemIcons = eink
+          ? (dramaOnVideo || isDark)
+          : (themeConfig != null ? (dramaOnVideo || themeConfig.isDark) : true);
       shell = Scaffold(
         // 壳层画布：透明顶栏（影视 / 我的页 AppBar）透出的是这里。浅色外观下
         // 主题画布是白色，顶栏“影视 / 游戏 / 分类”一行与状态栏下方就是那块
         // 浅色底（白字“分类”在上面发白）；全页已是魔蚁深紫蓝，壳层画布跟顶栏
         // 统一用实色深紫，墨水屏除外。
-        backgroundColor: eink ? null : moyiSheetFill,
+        backgroundColor: eink
+            ? null
+            : (themeConfig == null
+                  ? moyiSheetFill
+                  : (themeConfig.backgroundGradient != null &&
+                            backgroundNotifier.value.isDefault
+                        ? Colors.transparent
+                        : themeConfig.backgroundColor)),
         extendBody: true,
         // 状态栏图标亮度挂在壳层、按选中 tab 切换：短剧页是黑底视频流（官方
         // SeriesMallFragment 的透明顶栏直接压在 feed 上），深色图标在黑底上
@@ -1075,10 +1166,18 @@ class _RootShellState extends State<RootShell> {
                       .copyWith(
                         systemNavigationBarColor: dramaOnVideo
                             ? Colors.black
-                            : (eink ? palette.canvas : moyiSheetFill),
+                            : (eink
+                                  ? palette.canvas
+                                  : (themedDock
+                                        ? themeConfig.surfaceColor
+                                        : moyiSheetFill)),
                         systemNavigationBarDividerColor: dramaOnVideo
                             ? Colors.black
-                            : (eink ? palette.canvas : moyiSheetFill),
+                            : (eink
+                                  ? palette.canvas
+                                  : (themedDock
+                                        ? themeConfig.surfaceColor
+                                        : moyiSheetFill)),
                         systemNavigationBarIconBrightness: lightSystemIcons
                             ? Brightness.light
                             : Brightness.dark,

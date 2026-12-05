@@ -207,7 +207,7 @@ class _HomeRankCellState extends State<HomeRankCell> {
         if (_loading)
           SizedBox(
             height: railHeight,
-            child: const Center(
+            child: Center(
               child: SizedBox(
                 width: 20,
                 height: 20,

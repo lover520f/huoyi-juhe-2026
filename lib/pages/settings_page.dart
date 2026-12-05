@@ -11,6 +11,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../services/app_theme.dart';
+import '../services/app_theme_config.dart';
 import '../services/audio_preferences.dart';
 import '../services/native_player.dart';
 import '../services/source_registry.dart';
@@ -21,6 +22,7 @@ import '../services/live_settings.dart';
 import '../services/site_health.dart';
 import '../widgets/settings/settings_widgets.dart';
 import '../widgets/series_detail/moyi_detail_theme.dart';
+import 'theme_settings_page.dart';
 import 'api_service_page.dart';
 import 'bottom_nav_manage_page.dart';
 import 'app_update_page.dart';
@@ -53,12 +55,13 @@ class SettingsPage extends StatelessWidget {
       SettingsCategory(
         icon: LucideIcons.palette,
         title: '外观',
-        subtitle: '主题模式、OLED 纯黑、背景主题',
+        subtitle: '外观主题、主题模式、OLED 纯黑、背景主题',
         // 用 builder 而不是固定 items：切到深色 / 切回浅色后，分类页重建
         // 时会重新判定，OLED 行不必退出重进就能出现或消失。
         // 播放页布局已按改造批迁进播放器「更多」菜单（设置值不丢、
         // 仍是 PlayerLayoutPreferences 同一支偏好）。
         itemsBuilder: (context) => [
+          _appThemeItem(),
           _themeModeItem(),
           if (isDarkAppearance(
             systemBrightness: MediaQuery.platformBrightnessOf(context),
@@ -447,6 +450,37 @@ class SettingsPage extends StatelessWidget {
 
   // ── 外观 ──────────────────────────────────────────────────────────────
 
+  /// 外观主题（配色主题）：火蚁 14 套＋凡人金两套，点选即时生效、
+  /// 整套界面与底部导航一起换色（源头对位件，见 app_theme_config.dart）。
+  SettingsItem _appThemeItem() => SettingsItem(
+    icon: LucideIcons.palette,
+    title: '外观主题',
+    trailingBuilder: (context) => ListenableBuilder(
+      listenable: AppThemeModeStore.instance,
+      builder: (context, _) {
+        final mode = AppThemeModeStore.instance.value;
+        final label = mode.isFanrenAuto
+            ? '凡人金（跟随深浅）'
+            : AppThemeConfig.forTheme(mode).themeName;
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '当前：$label',
+              style: TextStyle(fontSize: 13, color: moyiMutedOnDark),
+            ),
+            const SizedBox(width: 4),
+            Icon(LucideIcons.chevron_right, size: 18, color: moyiMutedOnDark),
+          ],
+        );
+      },
+    ),
+    onTap: (context, setState) => Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ThemeSettingsPage()),
+    ),
+  );
+
   /// 主题模式（参考 legado 的 themeMode）：跟随系统 / 浅色 / 深色 / 墨水屏
   /// 四选一，墨水屏既然也是一种外观就并进这个入口，不再单列一个开关。
   SettingsItem _themeModeItem() => SettingsItem(
@@ -542,12 +576,24 @@ class SettingsPage extends StatelessWidget {
     // 墨水屏恒为浅色外观，OLED 纯黑无从生效：一并关掉，否则以后切回深色
     // 会被上一次的纯黑默默接管。
     if (eink) oledModeNotifier.value = false;
+    // 深浅选择与配色主题是同一状态的两张面：选浅/深 = 切到凡人金浅/深，
+    // 跟随系统 = 回 fanrenAuto；墨水屏不动配色主题（退出墨水屏时恢复）。
+    final mappedTheme = switch (choice) {
+      _AppearanceChoice.light => AppThemeMode.fanrenGoldLight,
+      _AppearanceChoice.dark => AppThemeMode.fanrenGold,
+      _AppearanceChoice.system => AppThemeMode.fanrenAuto,
+      _AppearanceChoice.eink => null,
+    };
+    var themeSaved = true;
+    if (mappedTheme != null) {
+      themeSaved = await AppThemeModeStore.instance.select(mappedTheme);
+    }
     try {
       final sp = await SharedPreferences.getInstance();
       final modeSaved = await sp.setString(themeModeKey, mode.name);
       final einkSaved = await sp.setBool(einkModeKey, eink);
       final oledSaved = eink ? await sp.setBool(oledModeKey, false) : true;
-      if (!modeSaved || !einkSaved || !oledSaved) {
+      if (!modeSaved || !einkSaved || !oledSaved || !themeSaved) {
         throw StateError('Appearance preference was not saved');
       }
     } catch (_) {

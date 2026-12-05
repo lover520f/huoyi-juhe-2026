@@ -56,7 +56,10 @@ class _HongguoRankPageState extends State<HongguoRankPage> {
 
   List<HongguoRankEntry> get _visible => _topic.isEmpty
       ? _entries
-      : [for (final entry in _entries) if (entry.tags.contains(_topic)) entry];
+      : [
+          for (final entry in _entries)
+            if (entry.tags.contains(_topic)) entry,
+        ];
 
   List<String> get _topics {
     final counts = <String, int>{};
@@ -322,7 +325,7 @@ class _HongguoRankPageState extends State<HongguoRankPage> {
 
   Widget _body() {
     if (_loading) {
-      return const Center(
+      return Center(
         child: CircularProgressIndicator(color: HomePalette.accent),
       );
     }
@@ -351,11 +354,16 @@ class _HongguoRankPageState extends State<HongguoRankPage> {
     }
     if (_visible.isEmpty) {
       return const Center(
-        child: Text('本榜暂无符合条件的作品，可切换题材', style: TextStyle(color: Colors.white70)),
+        child: Text(
+          '本榜暂无符合条件的作品，可切换题材',
+          style: TextStyle(color: Colors.white70),
+        ),
       );
     }
     final hasFooter =
-        _loadingMore || _loadMoreError != null || !(_hasMoreByBoard[_board.id] ?? false);
+        _loadingMore ||
+        _loadMoreError != null ||
+        !(_hasMoreByBoard[_board.id] ?? false);
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         final metrics = notification.metrics;
