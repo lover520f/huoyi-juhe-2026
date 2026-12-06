@@ -34,6 +34,7 @@ class MountedOpenProfile {
     required this.categories,
     required this.totalCount,
     required this.savedAtMs,
+    this.foreignChecked = false,
   });
 
   // categories 为 null = 还没数过分类（只探了结构）；空表 =
@@ -67,6 +68,16 @@ class MountedOpenProfile {
   /// 档案落盘时间（毫秒）。
   final int savedAtMs;
 
+  /// 这份档案落盘前是否已过外来格式指纹核验（2026-12-06
+  /// 合并搬运批）：通用探结构会把爬虫成果库（results 表）
+  /// 误认成作品表（url 列认成播放链接），旧版本若已给这
+  /// 类库落过档案，戳命中直连就会把适配路永远挡在门外。
+  /// 核验过的档案重开零结构查询直接接上；没核验过的旧
+  /// 档案只在下次打开时补一次指纹核验（适配命中走适配
+  /// 路、没命中给档案补上本标记），之后同样零查询。
+  /// 旧 JSON 无此键 = 未核验。
+  final bool foreignChecked;
+
   /// 文件戳是否与档案一致（大小 + 修改时间都同才算没变）。
   bool stampMatches({required int sizeBytes, required int mtimeMs}) =>
       this.sizeBytes == sizeBytes && this.mtimeMs == mtimeMs;
@@ -75,6 +86,7 @@ class MountedOpenProfile {
     List<({String name, int count})>? categories,
     int? totalCount,
     int? savedAtMs,
+    bool? foreignChecked,
   }) {
     return MountedOpenProfile(
       path: path,
@@ -86,6 +98,7 @@ class MountedOpenProfile {
       categories: categories ?? this.categories,
       totalCount: totalCount ?? this.totalCount,
       savedAtMs: savedAtMs ?? this.savedAtMs,
+      foreignChecked: foreignChecked ?? this.foreignChecked,
     );
   }
 
@@ -103,6 +116,7 @@ class MountedOpenProfile {
           ],
     'total': totalCount,
     'at': savedAtMs,
+    'fc': foreignChecked,
   };
 
   static MountedOpenProfile? fromJson(Map<String, dynamic> json) {
@@ -136,6 +150,7 @@ class MountedOpenProfile {
             : null,
         totalCount: (json['total'] as num?)?.toInt(),
         savedAtMs: (json['at'] as num?)?.toInt() ?? 0,
+        foreignChecked: json['fc'] == true,
       );
     } catch (_) {
       return null;

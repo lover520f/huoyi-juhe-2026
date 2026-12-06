@@ -142,6 +142,14 @@ class _MountedLibraryBrowserState extends State<MountedLibraryBrowser> {
   bool _loading = true;
   List<({String name, int count})> _categories = const [];
   String? _selectedCategory;
+
+  /// 二级分类与女优行（只有外来适配格式的库才有：通用
+  /// 路读取器这两面恒回空、行不出）。与一级分类同为后
+  /// 补口径（见 _loadCategories），筛选可与一级分类叠加。
+  List<({String name, int count})> _subCategories = const [];
+  String? _selectedSubCategory;
+  List<({String name, int count})> _actresses = const [];
+  String? _selectedActress;
   List<MountedLibraryItem> _items = const [];
   Map<String, MountedRowOverlay> _overlays = const {};
   bool _loadingMore = false;
@@ -241,8 +249,42 @@ class _MountedLibraryBrowserState extends State<MountedLibraryBrowser> {
       final categories = await reader.categories().timeout(_openTimeout);
       if (!mounted) return;
       setState(() => _categories = categories);
+      unawaited(_loadActresses());
     } catch (_) {
       // 计数补不上静默：列表已出，分类条缺省不出。
+    }
+  }
+
+  /// 女优清单后补（外来适配格式才有，通用路恒空）：算
+  /// 法要按去重后的作品逐部提名，比分类还慢，只能后
+  /// 补；算不出/超时静默，女优行不出、不挡列表。
+  Future<void> _loadActresses() async {
+    final reader = _reader;
+    if (reader == null) return;
+    try {
+      final actresses = await reader.actresses().timeout(_openTimeout);
+      if (!mounted) return;
+      setState(() => _actresses = actresses);
+    } catch (_) {
+      // 提不出静默：与分类后补同口径。
+    }
+  }
+
+  /// 二级分类后补（外来适配格式才有）：随一级分类的选
+  /// 中项走，换一级就重算；通用路恒空、行不出。
+  Future<void> _loadSubCategories() async {
+    final reader = _reader;
+    final main = _selectedCategory;
+    if (reader == null || main == null) {
+      if (mounted) setState(() => _subCategories = const []);
+      return;
+    }
+    try {
+      final subs = await reader.subCategories(main).timeout(_openTimeout);
+      if (!mounted) return;
+      setState(() => _subCategories = subs);
+    } catch (_) {
+      // 算不出静默：二级行不出、不挡列表。
     }
   }
 
@@ -255,6 +297,8 @@ class _MountedLibraryBrowserState extends State<MountedLibraryBrowser> {
       final rows = await reader
           .items(
             category: _selectedCategory,
+            subCategory: _selectedSubCategory,
+            actress: _selectedActress,
             offset: reset ? 0 : _items.length,
             limit: _pageSize,
           )
@@ -294,11 +338,41 @@ class _MountedLibraryBrowserState extends State<MountedLibraryBrowser> {
     if (category == _selectedCategory) return;
     setState(() {
       _selectedCategory = category;
+      // 二级分类随一级走：换一级，旧二级选中作废。
+      _selectedSubCategory = null;
+      _subCategories = const [];
       _items = const [];
       _hasMore = true;
       // 加载态先行（2026-12-04 录屏令）：清单先清而新页未
       // 到的这段窗口，列表区只许出转圈，不许闪「这个分类
       // 下没有作品」。
+      _pageLoading = true;
+    });
+    unawaited(_loadSubCategories());
+    await _loadPage(reset: true);
+    if (!mounted) return;
+    setState(() => _pageLoading = false);
+  }
+
+  Future<void> _selectSubCategory(String? subCategory) async {
+    if (subCategory == _selectedSubCategory) return;
+    setState(() {
+      _selectedSubCategory = subCategory;
+      _items = const [];
+      _hasMore = true;
+      _pageLoading = true;
+    });
+    await _loadPage(reset: true);
+    if (!mounted) return;
+    setState(() => _pageLoading = false);
+  }
+
+  Future<void> _selectActress(String? actress) async {
+    if (actress == _selectedActress) return;
+    setState(() {
+      _selectedActress = actress;
+      _items = const [];
+      _hasMore = true;
       _pageLoading = true;
     });
     await _loadPage(reset: true);
@@ -376,6 +450,33 @@ class _MountedLibraryBrowserState extends State<MountedLibraryBrowser> {
               ],
             ),
           ),
+        if (_subCategories.isNotEmpty)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+            child: Row(
+              children: [
+                _subCategoryChip('全部', null),
+                for (final sub in _subCategories)
+                  _subCategoryChip('${sub.name} ${sub.count}', sub.name),
+              ],
+            ),
+          ),
+        if (_actresses.isNotEmpty)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+            child: Row(
+              children: [
+                _actressChip('全部女优', null),
+                for (final actress in _actresses)
+                  _actressChip(
+                    '${actress.name} ${actress.count}',
+                    actress.name,
+                  ),
+              ],
+            ),
+          ),
         Expanded(
           child: _items.isEmpty
               ? (_pageLoading
@@ -412,6 +513,30 @@ class _MountedLibraryBrowserState extends State<MountedLibraryBrowser> {
         label: Text(label),
         selected: selected,
         onSelected: (_) => unawaited(_selectCategory(value)),
+      ),
+    );
+  }
+
+  Widget _subCategoryChip(String label, String? value) {
+    final selected = _selectedSubCategory == value;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        onSelected: (_) => unawaited(_selectSubCategory(value)),
+      ),
+    );
+  }
+
+  Widget _actressChip(String label, String? value) {
+    final selected = _selectedActress == value;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        onSelected: (_) => unawaited(_selectActress(value)),
       ),
     );
   }
