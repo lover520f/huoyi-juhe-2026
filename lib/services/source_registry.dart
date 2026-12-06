@@ -1286,6 +1286,109 @@ class SourceRegistry {
     return entry;
   }
 
+  /// 市场 jar 包的本地文件登记路（jar 分发补齐批）：包内 jar 载荷
+  /// 已由市场层落盘成本地文件，这里只按本地路径登记——与
+  /// [addJarImport] 的远程地址形态是两个入口：远程那条的 http
+  /// 开头硬性口径不动，本地这条要求文件实存、类名必填（市场 jar
+  /// 行在格式层已钉死 className 必填，不走枚举猜类）。登记行与
+  /// 手动导入站同形（configId/className/jarUrl/md5/ext），取数走
+  /// 同一 JarSiteContentClient：jarUrl 是本地路径时原生 ensureJar
+  /// 按本地文件拷贝落盘（与内置站 asset 落盘后同一条路）。
+  /// configId 按 jar 的 md5 派生：51 个市场包共用同一份 jar 时
+  /// 原生侧只落一份；[pluginId] 非空时打市场分发标记，重装同包
+  /// 先按（pluginId＋className）摘旧行防重复建站，卸载时按标记
+  /// 成批摘除（见 [removeFxpJarSources]）。
+  Future<SourceEntry> addJarImportFromFile(
+    String name, {
+    required String filePath,
+    required String className,
+    required String md5,
+    String ext = '',
+    ContentType contentType = ContentType.mixed,
+    String? pluginId,
+  }) async {
+    await load();
+    final path = filePath.trim();
+    if (path.isEmpty || !await File(path).exists()) {
+      throw StateError('jar 文件不存在，无法登记');
+    }
+    if (!JarBridge.supported) {
+      throw StateError('jar 桥仅支持 Android，当前平台无法导入 jar 站点');
+    }
+    final resolvedClass = className.trim();
+    if (resolvedClass.isEmpty) {
+      throw StateError('jar 站点缺少类名，无法登记');
+    }
+    final jarMd5 = md5.trim().toLowerCase();
+    final configId =
+        jarMd5.isNotEmpty ? 'fxpjar_$jarMd5' : customIdForUrl(path);
+    if (pluginId != null) {
+      final stale = [
+        for (final entry in _custom)
+          if (entry.kind == SourceKind.jarImport &&
+              entry.extra['fxpPluginId'] == pluginId &&
+              entry.extra['className'] == resolvedClass)
+            entry.id,
+      ];
+      for (final id in stale) {
+        await removeCustom(id);
+      }
+    }
+    final id = _nextImportId();
+    final entry = SourceEntry(
+      id: id,
+      name: name.trim().isEmpty ? resolvedClass.split('.').last : name.trim(),
+      kind: SourceKind.jarImport,
+      address: path,
+      detail: 'Jar 蜘蛛 · $resolvedClass',
+      extra: {
+        'configId': configId,
+        'className': resolvedClass,
+        'jarUrl': path,
+        'md5': jarMd5,
+        'ext': ext.trim(),
+        'contentType': contentType.key,
+        'fxpPluginId': ?pluginId,
+        'jarFilePath': path,
+      },
+    );
+    _custom = [..._custom, entry];
+    _registerCustomSites();
+    await _persist();
+    _triggerCategoryExtraction(entry.id);
+    return entry;
+  }
+
+  /// 摘除某市场包登记的全部 jar 站行（市场卸载时调）：按
+  /// fxpPluginId 标记成批摘，逐行走 [removeCustom] 口径；落盘
+  /// jar 按 md5 去重多包共享，摘完后没有别的登记行再引用的
+  /// 文件才真删。回实际摘掉的行数。
+  Future<int> removeFxpJarSources(String pluginId) async {
+    await load();
+    final targets = [
+      for (final entry in _custom)
+        if (entry.kind == SourceKind.jarImport &&
+            entry.extra['fxpPluginId'] == pluginId)
+          entry,
+    ];
+    if (targets.isEmpty) return 0;
+    final paths = <String>{};
+    for (final entry in targets) {
+      final path = entry.extra['jarFilePath'];
+      if (path is String && path.isNotEmpty) paths.add(path);
+    }
+    for (final entry in targets) {
+      await removeCustom(entry.id);
+    }
+    for (final path in paths) {
+      final stillUsed = _custom.any(
+        (entry) => entry.extra['jarFilePath'] == path,
+      );
+      if (!stillUsed) await _deleteQuietly(path);
+    }
+    return targets.length;
+  }
+
   Future<SourceEntry> addXbpqImport(
     String name,
     String ruleJson, {
