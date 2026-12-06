@@ -419,6 +419,40 @@ abstract final class HaikuoCodec {
     ]);
     final entries = _countEntries(map);
 
+    // HGhubX 包形态：顶层 {manifest: {...}, code: "..."}——清单给
+    // 名字、code 是 host 协议脚本。不合成就落不进库：普通分支会
+    // 把 code 当主脚本、rawJson 只存本对象，客户端也认不出形态。
+    // 这里合成成一条 ruleType='hghubX' 的条目，rawJson 存原文
+    // 整包，客户端按 manifest+code 走它自己的协议客户端。
+    final manifest = map['manifest'];
+    final hgCode = map['code'];
+    if (manifest is Map && hgCode is String && hgCode.trim().isNotEmpty) {
+      final manifestName = _firstText(
+        <String, dynamic>{
+          for (final entry in manifest.entries) '${entry.key}': entry.value,
+        },
+        const ['name', 'title', '名称'],
+      );
+      final hgName = manifestName ?? name;
+      if (hgName != null && hgName.trim().isNotEmpty) {
+        final raw = jsonEncode(map);
+        out.add(
+          HaikuoProgram(
+            id: HaikuoProgram.makeId(hgName, raw),
+            name: hgName,
+            script: hgCode,
+            kind: HaikuoKind.script,
+            origin: origin,
+            rawJson: raw,
+            entries: entries,
+            importedAt: DateTime.now(),
+            ruleType: 'hghubX',
+          ),
+        );
+        return;
+      }
+    }
+
     if (name != null && script != null) {
       final icon = _firstText(map, const [
         'icon',

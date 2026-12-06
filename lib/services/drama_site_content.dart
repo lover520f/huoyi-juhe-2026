@@ -123,6 +123,39 @@ abstract interface class LocalProxyCapable {
   Future<LocalProxyResponse?> localProxy(Uri uri);
 }
 
+/// 筛选选项（壳面筛选行的一项）：[value] 是回灌给站客户端的
+/// 选择值，空串表示「全部/不限」。
+class SiteFilterOption {
+  const SiteFilterOption(this.name, this.value);
+
+  final String name;
+  final String value;
+}
+
+/// 筛选组（一行筛选）：[key] 是组键（如 area/year/sort），
+/// [label] 是展示名（地区/年份/排序），选项由站的规则数据
+/// 驱动——规则没声明的组不出现，不编造。
+class SiteFilterGroup {
+  const SiteFilterGroup(this.key, this.label, this.options);
+
+  final String key;
+  final String label;
+  final List<SiteFilterOption> options;
+}
+
+/// 带筛选面的站点客户端能力：网格（drama_site_grid）在客户端
+/// 实现本接口时渲染筛选行，选择经 [catalogFiltered] 回灌，
+/// 列表随选择真变。XBPQ 站有自己的同名形态接口（历史原因），
+/// 本接口给其余站（海阔规则站等）共用。
+abstract interface class SiteFilterCapable {
+  List<SiteFilterGroup> filterGroups(String categoryId);
+  Future<DramaSiteCatalogPage> catalogFiltered(
+    String categoryId,
+    int page,
+    Map<String, String> filters,
+  );
+}
+
 abstract class DramaSiteContentClient {
   Future<List<DramaSiteCategory>> categories();
   Future<DramaSiteCatalogPage> catalog(String categoryId, int page);

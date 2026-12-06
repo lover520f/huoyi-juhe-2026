@@ -229,6 +229,15 @@ class _HomePageState extends ConsumerState<HomePage> {
       picked = sites.any((site) => site.id == saved)
           ? saved
           : (sites.isEmpty ? null : sites.first.id);
+      // 冷启恢复认海阔站：海阔站不在统一表里（在海阔仓库里），
+      // 上次选的海阔站只要规则还在库里就照旧恢复成当前站。
+      if (picked != saved && isHikerSiteId(saved)) {
+        final program = await hikerProgramForSiteId(saved!);
+        if (program != null) {
+          picked = saved;
+          await hikerPluginZoneEntries();
+        }
+      }
     } catch (_) {
       picked = null;
     }
@@ -245,6 +254,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     final id = _filmSiteId;
     if (id == null) return null;
     return SourceRegistry.instance.customById(id)?.name ??
+        hikerSiteNameSync(id) ??
         dramaSiteById(id).name;
   }
 
@@ -578,11 +588,8 @@ class _HomePageState extends ConsumerState<HomePage> {
       thumbFetcher: fetchSiteHomeCover,
     );
     if (!mounted) return;
-    if (isHikerSiteId(picked)) {
-      // 海阔站不是影视区的「当前站」：点开直达运行页，不落选择键。
-      await openHikerSite(context, picked!);
-      return;
-    }
+    // 海阔站原生化后与普通站同路：点开就是设为当前站、落选择
+    // 键，下面统一处理（不再直达规则运行页——零回落定版）。
     if (picked == null) {
       // 弹窗里删/藏了当前站：当前站不在可见表里就回落到首站，别留野 id。
       await _fallBackFilmSiteIfHidden();
@@ -608,6 +615,8 @@ class _HomePageState extends ConsumerState<HomePage> {
     final entries = videoZoneSiteEntries(SourceRegistry.instance.custom);
     final resolved = resolveCurrentSiteId(_filmSiteId, [
       for (final entry in entries) entry.id,
+      // 海阔站是合法当前站：在库里就不算「被藏」，不许回落掉。
+      ...await hikerShellSiteIds(),
     ]);
     if (resolved == _filmSiteId) return;
     try {

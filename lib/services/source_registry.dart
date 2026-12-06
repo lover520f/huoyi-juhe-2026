@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../cloud_drive/cloud_drive_client.dart';
 import '../cloud_drive/cloud_drive_stations.dart';
+import '../hiker/hiker_sites.dart';
 import 'adult_site_order.dart';
 import 'drama_site_content.dart';
 import 'drama_sites.dart';
@@ -1605,6 +1606,12 @@ class SourceRegistry {
   }
 
   Future<DramaSiteContentClient?> _clientForRaw(String siteId) async {
+    if (siteId.startsWith(hikerSiteIdPrefix)) {
+      // 海阔规则站原生化（零回落）：hiker:<规则id> 走海阔壳原生
+      // 客户端——分类/列表/搜索/详情/播放全走壳面，选站路径
+      // 不再开规则自带运行页。站已不在海阔仓库里时回 null。
+      return haikuoClientForSiteId(siteId);
+    }
     if (siteId.startsWith('cloud:')) {
       // 网盘当站：cloud:<网盘id> 走网盘内容客户端（与
       // dramaSiteContentClient 工厂同一条分支，两处解析一致）。

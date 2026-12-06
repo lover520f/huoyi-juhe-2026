@@ -3,22 +3,30 @@ import 'package:flutter/services.dart';
 
 import 'package:fqapp/widgets/xp/xp_dialog.dart';
 
+import '../services/drama_site_content.dart';
 import '../widgets/series_detail/moyi_detail_theme.dart';
 import '../widgets/site_grid_dialog.dart';
 import 'haikuo_clipboard.dart';
 import 'haikuo_codec.dart';
 import 'haikuo_program.dart';
 import 'haikuo_runner_page.dart';
+import 'haikuo_site_client.dart';
 import 'haikuo_store.dart';
 
-/// 番茄侧海阔站接线（2026-12-05 海阔移植一期）：
+/// 海阔站接线（2026-12-05 海阔移植一期＋原生化二期）：
 ///
 /// 海阔不建独立区域——规则仓库就是核心里的一个站源仓库，海阔站
 /// 以普通条目形态进影视区站点列表的「插件区」，与 idj 插件站
-/// 共用一个区（条目 id 带 `hiker:` 前缀作类型标记，点击走运行页、
-/// 长按走卸载/分享，与插件站各走各路、互不干扰）。
+/// 共用一个区（条目 id 带 `hiker:` 前缀作类型标记，长按走卸载/
+/// 分享）。
 ///
-/// 本文件集中放：共用仓库实例、条目映射、打开运行页、长按卸载、
+/// 原生化二期（用户 2026-12-05 定版零回落）：点开海阔站不再进
+/// 规则自带运行页——它就是影视区的当前站，分类/列表/搜索/详情/
+/// 播放全走壳原生面（客户端由 SourceRegistry 的 `hiker:` 分支
+/// 建，见 haikuo_site_client）。[openHikerSite] 只留作历史入口，
+/// 选站路径已无调用点。
+///
+/// 本文件集中放：共用仓库实例、条目映射、站名缓存、长按卸载、
 /// 长按分享（编口令）、剪切板口令检测弹窗。
 
 /// 全 App 共用一份海阔规则仓库（文件落盘存储，多实例同文件，
@@ -37,9 +45,27 @@ bool isHikerSiteId(String? id) =>
 String hikerProgramIdOf(String siteId) =>
     siteId.substring(hikerSiteIdPrefix.length);
 
+/// 海阔站名同步缓存：仓库是异步文件存储，页面渲染当前站名时
+/// 要同步拿——条目装载（[hikerPluginZoneEntries]）时顺手焐热，
+/// 冷启恢复时也先经它认站名。
+final Map<String, String> _hikerSiteNames = {};
+
+/// 同步取海阔站名（缓存未焐热时回 null，调用方走自己的兜底）。
+String? hikerSiteNameSync(String siteId) => _hikerSiteNames[siteId];
+
+/// 全部海阔站的站点 id：当前站合法性校正（删/藏回落）时，
+/// 海阔站只要还在仓库里就是合法当前站，不许当野 id 清掉。
+Future<List<String>> hikerShellSiteIds({HaikuoStore? store}) async {
+  final programs = await (store ?? haikuoStore).list();
+  return [for (final program in programs) hikerSiteIdOf(program)];
+}
+
 /// 海阔站 → 插件区条目（组沿影视区插件站老口径进「视频」组）。
 Future<List<SiteGridEntry>> hikerPluginZoneEntries({HaikuoStore? store}) async {
   final programs = await (store ?? haikuoStore).list();
+  for (final program in programs) {
+    _hikerSiteNames[hikerSiteIdOf(program)] = program.name;
+  }
   return [
     for (final program in programs)
       (
@@ -49,6 +75,20 @@ Future<List<SiteGridEntry>> hikerPluginZoneEntries({HaikuoStore? store}) async {
         group: SiteGridGroup.video,
       ),
   ];
+}
+
+/// 海阔站点 id → 壳原生内容客户端（SourceRegistry 的 `hiker:`
+/// 分支用）：规则站变普通站，五面全走壳面。非海阔 id / 站已
+/// 不在库里时回 null。
+Future<DramaSiteContentClient?> haikuoClientForSiteId(
+  String siteId, {
+  HaikuoStore? store,
+}) async {
+  if (!isHikerSiteId(siteId)) return null;
+  return haikuoClientForProgramId(
+    store ?? haikuoStore,
+    hikerProgramIdOf(siteId),
+  );
 }
 
 Future<HaikuoProgram?> hikerProgramForSiteId(
@@ -85,8 +125,10 @@ Future<String?> hikerShareCodeForSite(
   return HaikuoCodec.buildShareCode(program);
 }
 
-/// 点开海阔站：直达该站运行页（规则作者排版的 WebView 页，
-/// 播放时转交影视区播放器，见 haikuo_play_bridge）。
+/// 【历史入口，原生化后选站路径已不调用】直达该站运行页
+/// （规则作者排版的 WebView 页）。零回落定版后点开海阔站走
+/// 壳原生面，本函数只留给个别调试入口，任何选站路径不许再
+/// 调它——新增调用点前先看 haikuo_site_client 的原生化面。
 Future<void> openHikerSite(
   BuildContext context,
   String siteId, {

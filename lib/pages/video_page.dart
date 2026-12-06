@@ -371,12 +371,25 @@ class _VideoPageState extends State<VideoPage> {
     final videoZone = visibleVideoZoneSites(
       withCloudDriveSites(SourceRegistry.instance.custom),
     );
+    var resolvedZoneId = videoZone.any((site) => site.id == savedVideoZoneId)
+        ? savedVideoZoneId
+        : (videoZone.isEmpty ? null : videoZone.first.id);
+    // 冷启恢复认海阔站：海阔站不在统一表里（在海阔仓库里），
+    // 上次选的海阔站只要规则还在库里就照旧恢复成当前站，并
+    // 焐热站名缓存（站名片同步取用）。
+    if (resolvedZoneId != savedVideoZoneId && isHikerSiteId(savedVideoZoneId)) {
+      final program = await hikerProgramForSiteId(savedVideoZoneId!);
+      if (!mounted) return;
+      if (program != null) {
+        resolvedZoneId = savedVideoZoneId;
+        await hikerPluginZoneEntries();
+        if (!mounted) return;
+      }
+    }
     setState(() {
       _loading = false;
       _selectedId = sites.isEmpty ? null : sites.first.id;
-      _videoZoneId = videoZone.any((site) => site.id == savedVideoZoneId)
-          ? savedVideoZoneId
-          : (videoZone.isEmpty ? null : videoZone.first.id);
+      _videoZoneId = resolvedZoneId;
     });
     final zoneId = _videoZoneId;
     if (zoneId != null) _resolveVideoZoneCategory(zoneId);
@@ -500,12 +513,8 @@ class _VideoPageState extends State<VideoPage> {
       thumbFetcher: fetchSiteHomeCover,
     );
     if (!mounted) return;
-    if (isHikerSiteId(picked)) {
-      // 海阔站不是影视区的「当前站」：点开直达运行页，不落选择键、
-      // 不改当前站（与插件区共用列表、点击各走各路）。
-      await openHikerSite(context, picked!);
-      return;
-    }
+    // 海阔站原生化后与普通站同路：点开就是设为当前站、落选择
+    // 键，下面统一处理（不再直达规则运行页——零回落定版）。
     if (picked == null) {
       // 弹窗里删/藏了当前站：当前站不在可见表里就回落到首站，别留野 id。
       await _fallBackVideoZoneSiteIfHidden();
@@ -541,6 +550,8 @@ class _VideoPageState extends State<VideoPage> {
     );
     final resolved = resolveCurrentSiteId(_videoZoneId, [
       for (final entry in entries) entry.id,
+      // 海阔站是合法当前站：在库里就不算「被藏」，不许回落掉。
+      ...await hikerShellSiteIds(),
     ]);
     if (resolved == _videoZoneId) return;
     try {
@@ -777,6 +788,7 @@ class _VideoPageState extends State<VideoPage> {
                                           )
                                           .firstOrNull
                                           ?.name ??
+                                      hikerSiteNameSync(_videoZoneId!) ??
                                       '',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w600,

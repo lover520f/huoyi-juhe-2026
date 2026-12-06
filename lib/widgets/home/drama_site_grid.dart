@@ -136,7 +136,33 @@ class _DramaSiteGridState extends State<DramaSiteGrid> {
     if (xbpq != null && _filters.isNotEmpty) {
       return xbpq.catalogFiltered(categoryId, page, _filters);
     }
+    final capable = _siteFilterOf(client);
+    if (capable != null && _filters.isNotEmpty) {
+      return capable.catalogFiltered(categoryId, page, _filters);
+    }
     return client.catalog(categoryId, page);
+  }
+
+  /// 通用筛选能力（SiteFilterCapable，海阔规则站等）：与 XBPQ
+  /// 同样先拆健康记录包装层再判类型。筛选组转换成 XBPQ 的组
+  /// 形状复用同一套筛选行渲染，组与选项全由站的规则数据驱动。
+  SiteFilterCapable? _siteFilterOf(DramaSiteContentClient client) {
+    final raw = unwrapSiteClient(client);
+    return raw is SiteFilterCapable ? raw as SiteFilterCapable : null;
+  }
+
+  List<XbpqFilterGroup> _filterGroupsOf(DramaSiteContentClient client) {
+    final xbpqGroups = _xbpqOf(client)?.filterGroups(widget.categoryId);
+    if (xbpqGroups != null) return xbpqGroups;
+    final capable = _siteFilterOf(client);
+    if (capable == null) return const [];
+    return [
+      for (final group in capable.filterGroups(widget.categoryId))
+        XbpqFilterGroup(group.key, [
+          for (final option in group.options)
+            XbpqFilterOption(option.name, option.value),
+        ]),
+    ];
   }
 
   /// XBPQ 扩展 API 要真客户端：健康记录包装层（clientFor 出口）
@@ -283,9 +309,7 @@ class _DramaSiteGridState extends State<DramaSiteGrid> {
       _loadMoreFailed = false;
       _prefetchedPage = null;
       _prefetchedForPage = 0;
-      _filterGroups =
-          _xbpqOf(client)?.filterGroups(widget.categoryId) ??
-          <XbpqFilterGroup>[];
+      _filterGroups = _filterGroupsOf(client);
     });
     try {
       final page = await _catalog(client, widget.categoryId, 1);
