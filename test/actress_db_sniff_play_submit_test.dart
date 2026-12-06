@@ -272,7 +272,10 @@ final items = await tester.runAsync(
 );
 expect(items, hasLength(1));
 final item = items!.single;
-expect(item.rawPlay, _sampleM3u8);
+// 合版口径（20261206+1）：成果库走 results 适配器，rawPlay
+// 是打包线路字段（正片$址），拆集落点仍须是 video_url 真直链。
+final episodes = splitMountedPlayField(item.rawPlay);
+expect(episodes.map((e) => e.url), contains(_sampleM3u8));
 await tester.runAsync(() => openResult.reader!.close());
 
 // 点开作品：竞速自动把这条 m3u8 提交到播放器入口。
