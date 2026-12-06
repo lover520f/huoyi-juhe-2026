@@ -8,8 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fqapp/services/idj_plugin_store.dart';
 import 'package:fqapp/widgets/site_grid_dialog.dart';
 
-/// 选站弹窗插件区测试（2026-11-27 新布局：插件区只留显示）：
-/// 三区渲染（区签带插件区）、切到插件区能看到已装插件站卡、点卡
+/// 选站弹窗扩展区测试（2026-11-27 新布局：扩展区只留显示）：
+/// 三区渲染（区签带扩展区）、切到扩展区能看到已装插件站卡、点卡
 /// 能选中返回；市场区段不在弹窗里、无插件添加按钮、长按插件卡
 /// 不弹卸载（市场与管理全套在「我的 → 插件管理」页，见
 /// plugin_inline_section_test.dart）。插件仓库用临时目录 + 内存
@@ -107,7 +107,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// 真异步轮询：等 finder 出现（插件区条目靠文件 IO 对账后才进表）。
+  /// 真异步轮询：等 finder 出现（扩展区条目靠文件 IO 对账后才进表）。
   Future<void> pumpUntilFound(WidgetTester tester, Finder finder) async {
     for (var i = 0; i < 30; i++) {
       if (finder.evaluate().isNotEmpty) return;
@@ -118,7 +118,7 @@ void main() {
     }
   }
 
-  testWidgets('三区：区签有插件区；无添加按钮、无市场区段', (tester) async {
+  testWidgets('三区：区签有扩展区；无添加按钮、无市场区段', (tester) async {
     await openDialog(tester);
     expect(
       find.byKey(const ValueKey('site-grid-zone-builtin')),
@@ -126,14 +126,14 @@ void main() {
     );
     expect(find.byKey(const ValueKey('site-grid-zone-import')), findsOneWidget);
     expect(find.byKey(const ValueKey('site-grid-zone-plugin')), findsOneWidget);
-    expect(find.text('插件区（0）'), findsOneWidget);
+    expect(find.text('扩展区（0）'), findsOneWidget);
     // 管理职能已搬走：没有插件添加「+」、没有添加面板入口。
     expect(find.byKey(const ValueKey('site-grid-add')), findsNothing);
     expect(find.byKey(const ValueKey('plugin-add-local')), findsNothing);
     expect(find.byKey(const ValueKey('plugin-add-remote')), findsNothing);
   });
 
-  testWidgets('切到插件区：已装插件成站卡，市场区段不在', (tester) async {
+  testWidgets('切到扩展区：已装插件成站卡，市场区段不在', (tester) async {
     await tester.runAsync(() => store.installBundleText(bundleText()));
     await openDialog(tester, initialZone: SiteGridZone.plugin);
     await pumpUntilFound(
@@ -185,7 +185,7 @@ void main() {
     expect(installed, hasLength(1));
   });
 
-  testWidgets('成人插件未解锁时插件区不露', (tester) async {
+  testWidgets('成人插件未解锁时扩展区不露', (tester) async {
     await tester.runAsync(
       () => store.installBundleText(bundleText(name: '成人插件', adult: true)),
     );
@@ -199,7 +199,7 @@ void main() {
     expect(find.text('成人插件'), findsNothing);
   });
 
-  testWidgets('不启用插件区时仍是两区（旧行为不变）', (tester) async {
+  testWidgets('不启用扩展区时仍是两区（旧行为不变）', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData(brightness: Brightness.dark),

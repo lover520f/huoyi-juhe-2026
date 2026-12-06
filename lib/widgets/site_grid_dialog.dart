@@ -18,11 +18,11 @@ import 'site_thumb_image.dart';
 import 'package:fqapp/widgets/xp/xp_dialog.dart';
 import 'package:fqapp/widgets/xp/xp_dialog_shell.dart';
 
-/// 站点在哪个区：builtin 内置区 / import 导入区 / plugin 插件区。
+/// 站点在哪个区：builtin 内置区 / import 导入区 / plugin 扩展区。
 ///
-/// 插件区是用户 2026-11-26 新令（推翻 2026-11-24「不要插件系统」
+/// 扩展区是用户 2026-11-26 新令（推翻 2026-11-24「不要插件系统」
 /// 的旧令）：安卓与 iOS 同一界面结构，选站由两区变三区。
-/// 2026-11-27 新布局令：插件区在本弹窗里只保留显示——已装插件站
+/// 2026-11-27 新布局令：扩展区在本弹窗里只保留显示——已装插件站
 /// 能看、能点、能播；插件市场与已装插件管理（安装、卸载、启停、
 /// 添加本地包/远程源）全套在「我的」页内嵌插件管理区段
 /// （mine_plugin_section.dart，2026-11-27 20:16 令改为内嵌折叠
@@ -34,7 +34,7 @@ extension SiteGridZoneLabel on SiteGridZone {
   String get label => switch (this) {
     SiteGridZone.builtin => '内置区',
     SiteGridZone.import => '导入区',
-    SiteGridZone.plugin => '插件区',
+    SiteGridZone.plugin => '扩展区',
   };
 }
 
@@ -131,7 +131,7 @@ Future<bool> deleteSiteGridEntry(SiteGridEntry entry) async {
 /// 点一项即选中并关闭，返回该站 id；点空白或返回则返回 null。
 /// 站多时网格在弹窗内滚动（最高占屏高六成），站少时弹窗按内容收缩。
 ///
-/// 区签栏（内置区 / 导入区，启用插件区时加插件区，带站数）在顶栏
+/// 区签栏（内置区 / 导入区，启用扩展区时加扩展区，带站数）在顶栏
 /// 下方，点签或左右滑切区；区内再按短剧 / 视频 / 午夜分组（组标题
 /// 「名 + 空格 + 数」）。搜索框只过滤活动区内的站。长按站名删/藏
 /// （见 [deleteSiteGridEntry]，确认框由弹窗内弹，导入站删、内置站
@@ -172,8 +172,8 @@ Future<String?> showSiteGridDialog({
   SiteThumbFetcher? thumbFetcher,
   Widget Function(String url)? thumbImageBuilder,
 
-  /// 插件区开关：三个生产调用点（片库影视 / 短剧 / 午夜）传 true，
-  /// 弹窗变三区，插件区只显示已装插件站（市场与管理在「我的 →
+  /// 扩展区开关：三个生产调用点（片库影视 / 短剧 / 午夜）传 true，
+  /// 弹窗变三区，扩展区只显示已装插件站（市场与管理在「我的 →
   /// 插件管理」页）；其余调用点默认两区。
   bool enablePluginZone = false,
 
@@ -260,7 +260,7 @@ class SiteGridDialog extends StatefulWidget {
   final SiteThumbFetcher? thumbFetcher;
   final Widget Function(String url)? thumbImageBuilder;
 
-  /// 插件区开关与仓库注入缝（见 [showSiteGridDialog] 同名参数）。
+  /// 扩展区开关与仓库注入缝（见 [showSiteGridDialog] 同名参数）。
   final bool enablePluginZone;
   final IdjPluginStore? pluginStore;
 
@@ -295,7 +295,7 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
     );
   }
 
-  /// 区号 → 区：0 内置区，1 导入区；启用插件区时 2 是插件区。
+  /// 区号 → 区：0 内置区，1 导入区；启用扩展区时 2 是扩展区。
   List<SiteGridZone> get _zones => widget.enablePluginZone
       ? const [SiteGridZone.builtin, SiteGridZone.import, SiteGridZone.plugin]
       : const [SiteGridZone.builtin, SiteGridZone.import];
@@ -320,7 +320,7 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
     _zoneIndex = _zones.indexOf(widget.initialZone);
     if (_zoneIndex < 0) _zoneIndex = 0;
     if (widget.enablePluginZone) {
-      // 插件区条目以插件仓库为事实来源：进弹窗按已装清单对账一次，
+      // 扩展区条目以插件仓库为事实来源：进弹窗按已装清单对账一次，
       // 装/卸在别处发生过时这里也是最新的。
       unawaited(_reloadPluginEntries());
     }
@@ -359,7 +359,7 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
     setState(() => _zoneIndex = index);
   }
 
-  /// 按插件仓库的已装清单重算插件区条目（保留调用方给的分组，
+  /// 按插件仓库的已装清单重算扩展区条目（保留调用方给的分组，
   /// 如短剧选择器里插件站的短剧组）。
   Future<void> _reloadPluginEntries() async {
     try {
@@ -409,13 +409,13 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
         ];
       });
     } catch (_) {
-      // 对账失败不打断选站：插件区保持调用方给的条目。
+      // 对账失败不打断选站：扩展区保持调用方给的条目。
     }
   }
 
   /// 长按删/藏：先弹确认框（导入站删、内置站藏），确认后调调用方
   /// 的执行入口；成了就把该行从列表摘掉。插件站不走这里——弹窗
-  /// 插件区只留显示，卸载在「我的 → 插件管理」页（见 _canDelete）。
+  /// 扩展区只留显示，卸载在「我的 → 插件管理」页（见 _canDelete）。
   Future<void> _confirmDelete(SiteGridEntry entry) async {
     final handler = widget.onDeleteSite;
     if (handler == null) return;
@@ -781,7 +781,7 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
     );
   }
 
-  /// 区签栏：内置区 / 导入区（启用插件区时加插件区，带站数），
+  /// 区签栏：内置区 / 导入区（启用扩展区时加扩展区，带站数），
   /// 在翻页区外面——翻页时区签与搜索框都不动，只有下面的列表翻。
   Widget _zoneTabs() {
     const keys = [
@@ -866,7 +866,7 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
     );
   }
 
-  /// 插件区本体（只留显示）：只有已装插件的站网格，点卡即选中。
+  /// 扩展区本体（只留显示）：只有已装插件的站网格，点卡即选中。
   /// 市场与管理已搬到「我的 → 插件管理」页，这里不挂市场区段、
   /// 添加按钮与长按卸载。一个插件都没装时显示空态文案指路。
   Widget _pluginZoneBody(
@@ -894,7 +894,7 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
     );
   }
 
-  /// 分组网格区段（内置/导入两区与插件区共用）：组标题 + 站卡网格。
+  /// 分组网格区段（内置/导入两区与扩展区共用）：组标题 + 站卡网格。
   List<Widget> _groupSections(
     List<SiteGridEntry> filtered,
     List<SiteGridGroup> visibleGroups,

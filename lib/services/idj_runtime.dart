@@ -1474,7 +1474,7 @@ class IdjSiteContentClient extends DramaSiteContentClient {
   Future<({IdjPluginManifest manifest, String script})> _bundle() async {
     final bundle = await store.readBundle(pluginId);
     if (bundle == null) {
-      throw StateError('插件包文件已损坏，请在插件区重新安装');
+      throw StateError('插件包文件已损坏，请在扩展区重新安装');
     }
     return (manifest: bundle.manifest, script: bundle.script);
   }

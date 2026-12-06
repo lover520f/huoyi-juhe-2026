@@ -46,7 +46,7 @@ class SourcePickerGroup {
   final List<SourcePickerEntry> entries;
 
   /// 三区翻页分区：builtin=内置区，import=导入区（本地导入 +
-  /// 远程配置），plugin=插件区（已安装的 idj 插件站）。默认 builtin；
+  /// 远程配置），plugin=扩展区（已安装的 idj 插件站）。默认 builtin；
   /// 直播/阅读弹窗不分区，不传即全进内置区、不翻页。
   static const zoneBuiltin = 'builtin';
   static const zoneImport = 'import';
@@ -76,12 +76,12 @@ Future<String?> showSitePickerDialog(
   /// （直播/阅读区不传，只在片库区接导入）。
   Future<void> Function()? onImport,
 
-  /// 三区开关（只在片库区传 true）：内置区 / 导入区 / 插件区
+  /// 三区开关（只在片库区传 true）：内置区 / 导入区 / 扩展区
   /// 用翻页切换；不传时保持原来的单列表。最小集里切区是即时
   /// 切换、无滑动动画。
   bool enableZoneFlip = false,
 
-  /// 打开时默认显示的区：0 内置区，1 导入区，2 插件区。导入成功后
+  /// 打开时默认显示的区：0 内置区，1 导入区，2 扩展区。导入成功后
   /// 调用方重开弹窗传对应区号，列表自动落到新装站所在的区。
   int initialZoneIndex = 0,
 
@@ -146,7 +146,7 @@ class _SitePickerDialogState extends State<SitePickerDialog> {
   late bool _editMode;
   late List<_EditableGroup> _groups;
 
-  /// 三区：0 内置区，1 导入区，2 插件区；每区一个滚动控制器
+  /// 三区：0 内置区，1 导入区，2 扩展区；每区一个滚动控制器
   ///（切换过渡期两区列表同时在树里，共用一个控制器会断言失败）。
   late int _zoneIndex;
   final _zoneScrollControllers = [
@@ -433,7 +433,7 @@ class _SitePickerDialogState extends State<SitePickerDialog> {
       final emptyText = _flipEnabled && !searching
           ? switch (_zoneIndex) {
               1 => '导入区还没有站，点右上角 + 导入一个',
-              2 => '插件区还没有站，去小程序「插件」tab 安装一个',
+              2 => '扩展区还没有站，去小程序「插件」tab 安装一个',
               _ => '没有匹配的站点',
             }
           : '没有匹配的站点';
@@ -468,9 +468,9 @@ class _SitePickerDialogState extends State<SitePickerDialog> {
     );
   }
 
-  /// 区签栏：内置区 / 导入区 / 插件区（带站数），最小集是即时切换。
+  /// 区签栏：内置区 / 导入区 / 扩展区（带站数），最小集是即时切换。
   Widget _zoneTabs(ThemeData theme, ColorScheme colors) {
-    const labels = ['内置区', '导入区', '插件区'];
+    const labels = ['内置区', '导入区', '扩展区'];
     const keys = [
       'site-picker-zone-builtin',
       'site-picker-zone-import',

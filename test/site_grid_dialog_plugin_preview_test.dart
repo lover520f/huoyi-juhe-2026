@@ -12,7 +12,7 @@ import 'preview_test_support.dart';
 import 'package:fqapp/services/idj_plugin_store.dart';
 import 'package:fqapp/widgets/site_grid_dialog.dart';
 
-/// 选站弹窗插件区预览图：改前（两区）与改后（插件区只显示已装站
+/// 选站弹窗扩展区预览图：改前（两区）与改后（扩展区只显示已装站
 /// 卡、长按卸载；市场已搬到「我的 → 插件管理」）各一张。数据全是
 /// 假实现（临时目录仓库 + 假订阅下载），不碰真网络；单独跑，不与
 /// 普通测试混链。
@@ -142,7 +142,7 @@ void main() {
     }
   }
 
-  testWidgets('预览：插件区·已装网格（三列站卡）', (tester) async {
+  testWidgets('预览：扩展区·已装网格（三列站卡）', (tester) async {
     await tester.runAsync(() async {
       await store.installBundleText(_demoBundleText());
       await store.installBundleText(
@@ -157,7 +157,7 @@ void main() {
       enablePluginZone: true,
       initialZone: SiteGridZone.plugin,
     );
-    // 等插件区对账把三个已装站带进表，网格第一行正好三张卡。
+    // 等扩展区对账把三个已装站带进表，网格第一行正好三张卡。
     await pumpUntilFound(
       tester,
       find.byKey(const ValueKey('site-grid-row-idj_huangguo')),
@@ -171,7 +171,7 @@ void main() {
       find.byKey(const ValueKey('site-grid-row-idj_huangguo')),
       findsOneWidget,
     );
-    expect(find.text('插件区（3）'), findsOneWidget);
+    expect(find.text('扩展区（3）'), findsOneWidget);
     // 弹窗内已无市场区段（搬到「我的 → 插件管理」），断言不在场。
     expect(
       find.byKey(const ValueKey('plugin-market-row-com.idj.ext.aiguo')),

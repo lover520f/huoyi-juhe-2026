@@ -507,7 +507,7 @@ class PluginMarketStore {
     }
   }
 
-  /// 文本插件包（.idjplugin）：交 idj 仓库装，装完进插件区。
+  /// 文本插件包（.idjplugin）：交 idj 仓库装，装完进扩展区。
   Future<MarketInstallOutcome> _installIdjBytes(
     List<int> bytes,
     MarketPluginEntry entry,

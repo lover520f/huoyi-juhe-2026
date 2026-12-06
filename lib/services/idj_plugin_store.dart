@@ -20,7 +20,7 @@ import 'net_resilience.dart';
 /// - 试加载（probe）由 `main.dart` 接到 [IdjPluginStore.probeHandler]：
 ///   安卓走 QuickJS 真运行时试跑，平台没有引擎时由接线方如实报错。
 ///
-/// 插件不预装、不预注册、不打进安装包，只通过插件区市场装进来。
+/// 插件不预装、不预注册、不打进安装包，只通过扩展区市场装进来。
 
 /// 宿主实现的 idj1 规格水平（与魔蚁一致）：minAppVersion 只认这个
 /// 规格版本比对，不用 App 版本号。
@@ -44,7 +44,7 @@ const String idjSubscriptionsPrefsKey = 'xiuxian_idj_subscriptions';
 const String idjUninstalledPrefsKey = 'xiuxian_idj_uninstalled';
 
 /// 内置远程插件索引（用户 2026-11-26 令：用魔蚁现行远程索引那套，
-/// 地址绑定在程序里、界面不显示）。打开插件区自动拉取，不用手动贴
+/// 地址绑定在程序里、界面不显示）。打开扩展区自动拉取，不用手动贴
 /// 地址；插件本身不预装，只展示、逐个点安装。拉取失败只记 error、
 /// 不拦市场。索引格式：`{"name", "plugins": [...], "cms": []}`，
 /// 条目的 `manifest` 是相对索引地址的包路径。
@@ -72,7 +72,7 @@ class IdjPluginFailure implements Exception {
   String toString() => message;
 }
 
-/// 界面错误文案口径（用户令）：插件区不许把异常原文（英文报错、
+/// 界面错误文案口径（用户令）：扩展区不许把异常原文（英文报错、
 /// 「Bad state:」前缀之类）摆上界面。[IdjPluginFailure] 的 message
 /// 本就是写给用户看的中文，可直接用；其它异常一律换成调用方给的
 /// 中文兜底文案（说清哪一步失败＋怎么办），原文由抛出侧进日志。
@@ -607,7 +607,7 @@ class IdjPluginStore {
 
   /// 装 / 卸 / 启停后通知登记侧对账（`main.dart` 里接到
   /// `SourceRegistry.syncIdjPluginSites`）。未接线时只改索引与包文件，
-  /// 调用方（插件区界面）自己刷新列表。
+  /// 调用方（扩展区界面）自己刷新列表。
   static void Function()? onInstalledChanged;
 
   /// 站 key 占用判定（算 `idj_<末段>` 撞名时用）：`main.dart` 接到
@@ -1608,7 +1608,7 @@ class IdjPluginStore {
     await prefs.setStringList(idjSubscriptionsPrefsKey, urls);
   }
 
-  /// 订阅内容不持久化：每次打开插件区时重拉；失败只记 error 不丢
+  /// 订阅内容不持久化：每次打开扩展区时重拉；失败只记 error 不丢
   /// 旧列表。内置远程索引永远排第一（用户自己又贴了同一地址也
   /// 不重复拉）。
   Future<List<IdjSubscription>> loadSubscriptions() async {

@@ -34,7 +34,7 @@ import 'sql_text_stream.dart' show importFailureZh;
 ///   地址逐条走远程订阅；.py 没有 Spider 类 → 点名中文报错
 ///   不落账；
 /// - .idjplugin → 登记表持有的 [IdjPluginStore.installBundleBytes]
-///   （与插件区本地安装同一条链）；
+///   （与扩展区本地安装同一条链）；
 /// - .sql/.db/.gz（或文件头就是 SQLite/gzip）→ 统一导入分发
 ///   [UnifiedImportDispatch]，由 [ImportJobService] 驱动（与
 ///   数据库管理页「选其他文件」同一条链：认库＋分段导入）；
@@ -425,7 +425,7 @@ class ExternalFileIntakeService {
     );
   }
 
-  /// 插件链：与插件区本地安装同一条（登记表持有的商店实例，
+  /// 插件链：与扩展区本地安装同一条（登记表持有的商店实例，
   /// 装后通知登记侧对账的接线在商店静态回调上，各实例共用）。
   Future<ExternalIntakeResult> _importIdjPlugin(
     String name,

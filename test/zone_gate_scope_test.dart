@@ -9,11 +9,11 @@ import 'package:fqapp/widgets/plugin_zone_view.dart';
 import 'package:fqapp/widgets/site_grid_dialog.dart';
 
 /// 分区可见性范围：2026-12-05 修仙体系整套摘除后无任何境界门禁，
-/// 内置区、导入区、插件区的站一律全数可见，分区只按来源归区。
+/// 内置区、导入区、扩展区的站一律全数可见，分区只按来源归区。
 /// 本文件逐条钉死各条可见性路径：①切站弹窗统一表
 /// （visibleVideoZoneSites / videoZoneSiteEntries）；②VideoPage
 /// 用户网格（visibleVideoPagePlayableSites）；③全局搜索目标；
-/// ④插件区条目。历史背景：此前只有内置区受境界分档控制、其余
+/// ④扩展区条目。历史背景：此前只有内置区受境界分档控制、其余
 /// 路径曾漏挂过滤，本文件的断言由「分档范围」改为「全量直通」。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -64,7 +64,7 @@ void main() {
     );
     final rows = [userJarTier4, userLibTier3, pluginRow, bundledTier4];
 
-    test('无门禁：导入区/插件区/打包内置四站全数可见并按来源分区', () {
+    test('无门禁：导入区/扩展区/打包内置四站全数可见并按来源分区', () {
       final visibleIds = visibleVideoZoneSites(
         rows,
       ).map((site) => site.id).toSet();
@@ -125,7 +125,7 @@ void main() {
     expect(targetIdsAt(), contains('seed_aiwu'));
   });
 
-  test('插件区条目：成人插件也入列', () {
+  test('扩展区条目：成人插件也入列', () {
     final manifest = IdjPluginManifest.fromJson({
       'schema': 1,
       'id': 'com.idj.ext.adult',

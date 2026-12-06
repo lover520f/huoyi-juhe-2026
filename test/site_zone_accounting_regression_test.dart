@@ -11,7 +11,7 @@ import 'package:fqapp/widgets/site_grid_dialog.dart';
 /// R15/R16 收口（2026-12-04）：站点库行与 syncSqlSites 已随内置站库
 /// 一并摘除，原分账组与对账组整组删除；只保留不依赖站点库行的
 /// 独立用例——登记表里只有插件行 / 自定义导入行时的分区口径
-/// （插件行只进插件区、自定义导入行只进导入区、内置区不冒认）。
+/// （插件行只进扩展区、自定义导入行只进导入区、内置区不冒认）。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 

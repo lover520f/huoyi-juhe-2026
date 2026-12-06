@@ -13,7 +13,7 @@ import '../series_detail/moyi_detail_theme.dart';
 /// 我的 页底部的入口列表：离线缓存 / 备份与导入 / 数据库导入。
 /// 插件管理不在此列——已按用户 2026-11-27 20:16 令内嵌到本页
 /// 今日阅读原位置（mine_plugin_section.dart，原地折叠展开），
-/// 选站弹窗插件区只留显示。应用设置在标题栏齿轮。
+/// 选站弹窗扩展区只留显示。应用设置在标题栏齿轮。
 class MineEntries extends StatelessWidget {
   const MineEntries({super.key});
 
