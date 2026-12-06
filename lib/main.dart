@@ -55,6 +55,7 @@ import 'services/fair_memory.dart';
 import 'services/connectivity_status.dart';
 import 'services/home_feed_cache.dart';
 import 'services/hongguo_identity.dart';
+import 'services/hongguo_remote_config.dart';
 import 'services/library_store.dart';
 import 'services/rank_cache.dart';
 import 'services/player_style_config.dart';
@@ -120,6 +121,9 @@ Future<void> _prepareRuntime() async {
   // fail-soft：取不到/超时就退化档案池，不等启动；异步补达的
   // 真值只影响下一次身份校验，不动已定格的在播身份。
   unawaited(primeHongguoDeviceModel());
+  // 红果远程配置装载：落盘缓存／自有镜像先行，无缓存才补一次
+  // 同步；fail-soft，不挡启动（播放失败补拉走 notePlaybackFailure）。
+  unawaited(HongguoRemoteConfig.shared.ensureLoaded());
   // 短剧分享的「系统分享」走 Android 的 Intent.ACTION_SEND
   //（官方同一条路径）。桥不可用时 PlayletShare 自动降级为复制链接，
   // 不会把失败说成成功。

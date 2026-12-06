@@ -130,6 +130,8 @@ flutter:
 
   assets:
     - assets/config/config.json
+    # 红果线路自有镜像（routes.json 初始静态副本，只消费 host）。
+    - assets/hongguo/routes_mirror.json
     # bytevc2 转码验证页的最小转码样本（64x64、0.5 秒、H.264+AAC）。
     - assets/bytevc2/test_sample.mp4
     - assets/jars/zakatv.jar

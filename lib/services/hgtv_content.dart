@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -7,9 +8,8 @@ import 'drama_playback.dart';
 import 'drama_site_content.dart';
 import 'drama_sites.dart';
 import 'hongguo_identity.dart';
+import 'hongguo_remote_config.dart';
 import 'hongguo_sign.dart';
-
-const String _hgtvAppBase = 'https://api5-normal-sinfonlineb.fqnovel.com';
 const String _hgtvWebBase = 'https://hongguoduanju.com';
 
 String _goQueryEscape(String value) {
@@ -337,7 +337,22 @@ class HgtvContentClient implements DramaSiteContentClient {
     };
   }
 
+  /// 取源请求统一出口：失败才允许红果远程配置补拉一次（10 分钟
+  /// 节流、正常播放零联网，见 [HongguoRemoteConfig]）；成功路径
+  /// 不触发任何同步请求。
   Future<Map<String, dynamic>> _appPost(
+    String path,
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      return await _appPostInner(path, payload);
+    } catch (_) {
+      unawaited(HongguoRemoteConfig.shared.notePlaybackFailure());
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> _appPostInner(
     String path,
     Map<String, dynamic> payload,
   ) async {
@@ -352,7 +367,7 @@ class HgtvContentClient implements DramaSiteContentClient {
       final query = _appQuery()
         ..['_rticket'] = now.millisecondsSinceEpoch.toString();
       final queryString = _hgtvQueryString(query);
-      final url = '$_hgtvAppBase$path?$queryString';
+      final url = '${HongguoRemoteConfig.current.baseUrl}$path?$queryString';
       final headers = hongguoPlayerHeaders(
         url: url,
         body: body,

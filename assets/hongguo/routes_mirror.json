@@ -1,0 +1,1 @@
+{"note":"自有镜像：唐三果 routes.json 的初始静态副本（A/B 两条 host，2026-12-05 已验）。运行时拉到新版后由落盘副本刷新，本文件只作冷启动兜底；壳只消费 host，path 不硬接。","routes":["api5-normal-sinfonlinea.fqnovel.com","api5-normal-sinfonlineb.fqnovel.com"],"updatedAt":"2026-12-05"}

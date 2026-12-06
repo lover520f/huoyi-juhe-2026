@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import 'aes_cipher.dart';
+import 'hongguo_remote_config.dart';
 import 'hongguo_tables.dart';
 
 int _u32(int v) => v & 0xFFFFFFFF;
@@ -1311,7 +1312,7 @@ String? _queryFirst(String query, String key) {
   medusa.str(7, versionName);
   medusa.str(8, 'v04.06.04-ml-android');
   medusa.sint(9, 67503104);
-  medusa.bytes(10, [64, 1, 0, 0, 0, 0, 0, 0]);
+  medusa.bytes(10, HongguoRemoteConfig.current.flagsBytes);
   medusa.sint(12, khronos);
   medusa.bytes(13, hash);
   medusa.bytes(14, querySm3.sublist(0, 6));
@@ -1321,7 +1322,7 @@ String? _queryFirst(String query, String key) {
   medusa.bytes(18, []);
   medusa.bytes(19, queryBodyHash);
   medusa.str(20, 'none');
-  medusa.sint(21, 312);
+  medusa.sint(21, HongguoRemoteConfig.current.field21);
   medusa.msg(23, env.out);
   medusa.str(
     24,
