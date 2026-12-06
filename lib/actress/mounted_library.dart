@@ -1060,9 +1060,14 @@ class MountedLibraryReader {
       if (works == null) {
         await db.close();
         await store.clear(filePath);
+        // 认不出时把实际探到的表名带上（2026-12-06 嗅探
+        // 批）：用户截图就能看出是什么库，不许只报「无法
+        // 加载」。表名来自同一次结构探测，不另开库。
+        final tableNames = [for (final t in schema.tables) t.table];
         return MountedOpenResult.failed(
           '这个数据库里没找到能认的视频列表：要有「标题」和「播放链接」'
-          '两类字段的表才行',
+          '两类字段的表才行'
+          '${tableNames.isEmpty ? '' : '（这个库里有这些表：${tableNames.join('、')}）'}',
         );
       }
       var useRowId = works.idColumn == null;

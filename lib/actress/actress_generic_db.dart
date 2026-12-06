@@ -477,6 +477,23 @@ class GenericDbSchema {
   }
 }
 
+/// 播放地址列同分裁决（纯函数）：两列同为精确名命中（同
+/// 分）时，裸 `url` 多半是详情页地址、不是真播放地址——
+/// 带 video / play / m3u8 字样的列（video_url / play_url
+/// / m3u8_url）才是播放地址，优先它。只在同分且现任是裸
+/// url 时换人，其余组合维持先到先得。（2026-12-06 嗅探
+/// 批：爬虫成果库 results 同时有 url（详情页）与 video_url
+/// （直链），旧口径按列序把 url 当播放地址，外来库点开播
+/// 的是详情页不是片。）
+bool _playUrlTieBreakPrefers(String challenger, String incumbent) {
+  if (normalizeDbFieldName(incumbent) != 'url') return false;
+  final name = normalizeDbFieldName(challenger);
+  if (name == 'url') return false;
+  return name.contains('video') ||
+      name.contains('play') ||
+      name.contains('m3u8');
+}
+
 /// 表名 → 字段名列表，按字段名启发式映射、再按表分类（纯函数，
 /// 不碰数据库，测试直接验）。
 GenericDbSchema classifyGenericTables(
@@ -494,6 +511,10 @@ GenericDbSchema classifyGenericTables(
       final (role, score) = scored;
       final current = byRole[role];
       if (current == null || score > current.$2) {
+        byRole[role] = (column, score);
+      } else if (score == current.$2 &&
+          role == GenericDbRole.playUrl &&
+          _playUrlTieBreakPrefers(column, current.$1)) {
         byRole[role] = (column, score);
       }
     }

@@ -16,6 +16,7 @@ import '../services/site_library_bundle.dart';
 import '../services/unified_import.dart';
 import 'actress_database.dart';
 import 'actress_db_import.dart';
+import 'actress_db_sniff.dart';
 import 'actress_db_source.dart';
 import 'actress_magnet_library.dart';
 
@@ -756,6 +757,29 @@ class UnifiedImportDispatch {
         } catch (_) {}
       }
       return const ImportJobOutcome(ok: false, error: '导入已取消');
+    }
+    if (kind == UnifiedImportKind.actressDb) {
+      // 二进制库分发前先过一遍结构嗅探（2026-12-06 嗅探
+      // 批）：把识别结论（格式＋作品数）报进进度，用户在导
+      // 入刚开始就知道这份文件是什么库。嗅探全程只读、失
+      // 败不拦原导入尾段（尾段自有严格校验与中文原因）；
+      // .db.gz 在这一步只会得到「压缩文件」结论，不摆进
+      // 进度（解压与校验都在尾段里）。
+      try {
+        final sniff = await sniffActressDbFile(path);
+        if (sniff.isOpenable) {
+          onProgress(
+            ImportJobProgress(
+              kind: 'sniff',
+              phaseLabel: sniff.oneLineZh,
+              statements: 0,
+              fraction: 0,
+            ),
+          );
+        }
+      } catch (_) {
+        // 嗅探失败不拦导入。
+      }
     }
     try {
       switch (kind) {

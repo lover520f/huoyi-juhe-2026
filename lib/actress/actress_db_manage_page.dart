@@ -13,6 +13,7 @@ import '../services/sql_text_stream.dart';
 import 'actress_database.dart';
 import 'actress_db_import.dart';
 import 'actress_db_market.dart';
+import 'actress_db_sniff_dialog.dart';
 import 'actress_db_source.dart';
 import 'actress_adapter_repository.dart';
 import 'actress_adapter_store.dart';
@@ -79,6 +80,7 @@ class ActressDbManagePage extends StatefulWidget {
     this.store,
     this.mountStore,
     this.mountFilePicker,
+    this.mountSniffConfirmer,
   });
 
   /// 来源层（测试注入假件；默认单例）。
@@ -121,6 +123,10 @@ class ActressDbManagePage extends StatefulWidget {
   /// 挂载选文件（测试注入；默认 SAF 原生选文件＋流式拷贝，
   /// 回本地路径）。
   final Future<String?> Function()? mountFilePicker;
+
+  /// 挂载前嗅探确认（测试注入；默认真嗅探弹窗——先出嗅探
+  /// 结论、确认才挂载，见 actress_db_sniff_dialog.dart）。
+  final ActressDbSniffConfirmer? mountSniffConfirmer;
 
   @override
   State<ActressDbManagePage> createState() => _ActressDbManagePageState();
@@ -379,6 +385,14 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
           .showSnackBar(const SnackBar(content: Text('挂载只认 .db 数据库文件，请重新选')));
       return;
     }
+    // 挂载前先嗅探（2026-12-06 嗅探批）：结论（格式 / 作品
+    // 数 / 域名概要）先给用户看，确认才登记；文件本体不过
+    // 关直接拦下给中文实因。已打开过的库（档案在、文件戳
+    // 没变）不重复嗅探、直接放行（确认器内部判定）。
+    final confirmer = widget.mountSniffConfirmer ??
+        confirmActressDbMountWithSniff;
+    final confirmed = await confirmer(context, picked);
+    if (!confirmed || !mounted) return;
     setState(() => _mountBusy = true);
     try {
       await _mountStore.mount(picked);
