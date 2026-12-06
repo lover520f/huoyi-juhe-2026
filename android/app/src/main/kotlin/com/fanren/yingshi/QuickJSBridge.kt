@@ -44,6 +44,12 @@ class QuickJSBridge {
             return loaded
         }
 
+        // 真求值探针的通过标记（探针本体是实例方法，见下方
+        // probeNativeEval：nativeEval 是实例 external fun，companion
+        // 里调不到）。标记放 companion 是因为它记的是进程级事实。
+        @Volatile
+        var evalProbePassed: Boolean = false
+
         private val httpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
@@ -178,6 +184,27 @@ class QuickJSBridge {
         }
     }
 
+    // 真求值探针：.so 能加载不等于引擎能用——JNI 符号/FindClass 的
+    // 包名对不上时 loadLibrary 照样成功、第一次 eval 才抛
+    // UnsatisfiedLinkError，旧 status 只验加载就报可用，是假绿，
+    // 把整条 JS 链（蜘蛛/idj 插件/Legado/海阔垫片）的全灭掩盖成
+    // 「引擎正常、站点内容失败」。status 改为真跑一段最廉价的
+    // 脚本，拿到 ok 信封才报可用；探针通过才缓存，失败不缓存
+    // （下次 status 再探，给重启/重装留恢复机会）。
+    private fun probeNativeEval(): Boolean {
+        if (evalProbePassed) return true
+        if (!ensureNativeLoaded()) return false
+        val passed = try {
+            val envelope = nativeEval("1+1", 3000)
+            JSONObject(envelope).optBoolean("ok", false)
+        } catch (error: Throwable) {
+            android.util.Log.e("QuickJSBridge", "QuickJS eval probe failed", error)
+            false
+        }
+        evalProbePassed = passed
+        return passed
+    }
+
     fun register(messenger: io.flutter.plugin.common.BinaryMessenger): MethodChannel {
         val channel = MethodChannel(messenger, "juhe/quickjs")
         channel.setMethodCallHandler { call, result ->
@@ -199,19 +226,41 @@ class QuickJSBridge {
                                     mainHandler.post { result.success(value) }
                                 }
                             } catch (error: Throwable) {
-                                val message = error.message ?: error.toString()
-                                mainHandler.post { result.error("quickjs_error", message, null) }
+                                // 原文（UnsatisfiedLinkError 的英文长句等）
+                                // 只进日志；过桥只回固定中文，界面不许
+                                // 再出现 JNI 英文原文。
+                                android.util.Log.e("QuickJSBridge", "nativeEval failed", error)
+                                mainHandler.post {
+                                    result.error("quickjs_error", "JS 引擎调用失败", null)
+                                }
                             }
                         }
                     }
                 }
-                "status" -> result.success(
-                    if (ensureNativeLoaded()) {
-                        "{\"available\":true,\"engine\":\"QuickJS 2024-01-13\"}"
+                "status" -> {
+                    if (!ensureNativeLoaded()) {
+                        result.success("{\"available\":false,\"engine\":\"\"}")
+                    } else if (evalProbePassed) {
+                        result.success(
+                            "{\"available\":true,\"engine\":\"QuickJS 2024-01-13\"}"
+                        )
                     } else {
-                        "{\"available\":false,\"engine\":\"\"}"
+                        // 探针要真跑一次 eval，放执行池里跑、回主线程
+                        // 再应答，不在通道线程上同步等原生求值。
+                        executor.execute {
+                            val passed = probeNativeEval()
+                            mainHandler.post {
+                                result.success(
+                                    if (passed) {
+                                        "{\"available\":true,\"engine\":\"QuickJS 2024-01-13\"}"
+                                    } else {
+                                        "{\"available\":false,\"engine\":\"\"}"
+                                    }
+                                )
+                            }
+                        }
                     }
-                )
+                }
                 else -> result.notImplemented()
             }
         }

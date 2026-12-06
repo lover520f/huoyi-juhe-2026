@@ -18,7 +18,7 @@ MISSING_MANIFEST = "DOES NOT VERIFY\nERROR: Missing META-INF/MANIFEST.MF\n"
 
 class SignatureClassificationTest(unittest.TestCase):
     def run_verifier(self, output=MISSING_MANIFEST, material=None, abi=None,
-                     fixture_abi=None, chaquopy=False):
+                     fixture_abi=None, chaquopy=False, jni_symbols=True):
         with tempfile.TemporaryDirectory(prefix="fqapp-apk-signature-") as temporary:
             root = Path(temporary)
             apk = root / "fixture.apk"
@@ -26,7 +26,16 @@ class SignatureClassificationTest(unittest.TestCase):
             required = verifier.REQUIRED_LIBRARIES_BY_ABI[fixture_abi or verify_abi]
             with zipfile.ZipFile(apk, "w") as archive:
                 for name in required:
-                    archive.writestr(name, b"native fixture; ELF checker is isolated")
+                    content = b"native fixture; ELF checker is isolated"
+                    base = name.rsplit("/", 1)[-1]
+                    if base in verifier.JNI_BRIDGE_SYMBOLS:
+                        if jni_symbols:
+                            content += b" " + b" ".join(verifier.JNI_BRIDGE_SYMBOLS[base])
+                        else:
+                            # Same library, but bound to a stale package:
+                            # the exact failure the symbol check exists for.
+                            content += b" Java_com_fanrenxiuxianguanyingchuan_QuickJSBridge_nativeEval"
+                    archive.writestr(name, content)
                 if chaquopy:
                     archive.writestr(
                         f"assets/chaquopy/bootstrap-native/{verify_abi}/_bz2.cpython-311.so",
@@ -92,6 +101,14 @@ class SignatureClassificationTest(unittest.TestCase):
     def test_missing_manifest_does_not_hide_broken_signing_block(self):
         with self.assertRaises(verifier.VerificationError):
             self.run_verifier(material="v2")
+
+    def test_jni_bridge_symbols_are_checked(self):
+        report = self.run_verifier()
+        self.assertEqual(report["checks"]["jni_bridge_symbols"], "passed")
+
+    def test_stale_jni_package_is_rejected(self):
+        with self.assertRaises(verifier.VerificationError):
+            self.run_verifier(jni_symbols=False)
 
     def test_unknown_diagnostics_do_not_mean_unsigned(self):
         for output in ["", "DOES NOT VERIFY\nERROR: digest mismatch\n",

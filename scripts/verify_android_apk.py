@@ -41,14 +41,38 @@ REQUIRED_LIBRARIES_BY_ABI = {
         "lib/arm64-v8a/libbvc2transcode.so",
         "lib/arm64-v8a/libflutter.so",
         "lib/arm64-v8a/libapp.so",
+        # The two CMake-built JNI bridges: both bind Java by package-
+        # carrying symbol/FindClass strings, so their presence is
+        # asserted here and their symbols in JNI_BRIDGE_SYMBOLS below.
+        "lib/arm64-v8a/libhuoyi_quickjs.so",
+        "lib/arm64-v8a/libshortplay_tempo.so",
     },
     "armeabi-v7a": {
         "lib/armeabi-v7a/libfqapi_core.so",
         "lib/armeabi-v7a/libshortplay_crypto.so",
         "lib/armeabi-v7a/libflutter.so",
         "lib/armeabi-v7a/libapp.so",
+        "lib/armeabi-v7a/libhuoyi_quickjs.so",
+        "lib/armeabi-v7a/libshortplay_tempo.so",
     },
 }
+# JNI bridges bind by NAME: the exported symbol and the FindClass string
+# both embed the Java package of the bridge class (com.fanren.yingshi).
+# A stale package name still builds and still loads -- every call then
+# fails with UnsatisfiedLinkError at runtime while the engine status
+# reports available. Scan the packaged bytes so a rename on either side
+# (C source or Kotlin class) fails verification instead of shipping.
+JNI_BRIDGE_SYMBOLS = {
+    "libhuoyi_quickjs.so": (
+        b"Java_com_fanren_yingshi_QuickJSBridge_nativeEval",
+        b"com/fanren/yingshi/QuickJSBridge",
+    ),
+    "libshortplay_tempo.so": (
+        b"Java_com_fanren_yingshi_SpeechTempo_nativeCreateChain",
+        b"Java_com_fanren_yingshi_SpeechTempo_nativeProcess",
+    ),
+}
+STALE_JNI_PACKAGE = b"fanrenxiuxianguanyingchuan"
 # The ARM64 set, kept for callers that predate the --abi option.
 REQUIRED_LIBRARIES = REQUIRED_LIBRARIES_BY_ABI["arm64-v8a"]
 MAX_ZIP_ENTRIES = 100_000
@@ -207,6 +231,25 @@ def extract_library(archive: zipfile.ZipFile, entry: zipfile.ZipInfo,
         "sha256": digest.hexdigest(),
         "compression": "stored" if entry.compress_type == zipfile.ZIP_STORED else "deflated",
     }
+
+
+def verify_jni_bridge_symbols(libraries: list[Path]) -> None:
+    by_name = {path.name: path for path in libraries}
+    for library_name, needles in JNI_BRIDGE_SYMBOLS.items():
+        path = by_name.get(library_name)
+        if path is None:
+            raise VerificationError(f"APK is missing the JNI bridge library: {library_name}")
+        blob = path.read_bytes()
+        for needle in needles:
+            if needle not in blob:
+                raise VerificationError(
+                    f"{library_name} does not carry the expected JNI binding "
+                    f"{needle.decode()!r}; the C bridge and the Kotlin bridge "
+                    "class disagree on the package name")
+        if STALE_JNI_PACKAGE in blob:
+            raise VerificationError(
+                f"{library_name} still carries the previous app package name; "
+                "its JNI bindings cannot resolve against the current bridge classes")
 
 
 def executable(name: str, directory: Path | None = None) -> str:
@@ -458,6 +501,9 @@ def verify(args: argparse.Namespace, report_dir: Path, report: dict) -> None:
             libraries.append(path)
             report["native_libraries"].append(details)
     report["checks"]["native_libraries"] = "passed"
+
+    verify_jni_bridge_symbols(libraries)
+    report["checks"]["jni_bridge_symbols"] = "passed"
 
     run_logged([node, str(checker), *(str(path) for path in libraries)],
                report_dir, "elf-alignment.log")

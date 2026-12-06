@@ -16,6 +16,10 @@ on:
       # implements (native/android/jni_bridge.c); changing its signatures
       # without re-running the JNI tests would silently break the bridge.
       - 'android/app/src/main/kotlin/com/example/shortplay/CryptoNative.kt'
+      # Same by-name JNI contract for the QuickJS and SpeechTempo bridges:
+      # their Kotlin declarations carry the package the C symbols bind to.
+      - 'android/app/src/main/kotlin/com/fanren/yingshi/QuickJSBridge.kt'
+      - 'android/app/src/main/kotlin/com/fanren/yingshi/SpeechTempoProcessor.kt'
       - '.github/workflows/native-crypto.yml'
   pull_request:
     paths: *native_paths
@@ -66,5 +70,13 @@ jobs:
           NATIVE_CC: clang
           NATIVE_JNI_REQUIRED: '1'
         run: node --test --test-concurrency=1 test/native_jni_test.cjs
+      # The QuickJS bridge binds by package-carrying symbol/FindClass
+      # names; run its real-eval harness so a package drift fails here
+      # instead of on device (where status used to report it available).
+      - name: Execute the QuickJS JNI bridge with JDK checks
+        env:
+          NATIVE_CC: clang
+          NATIVE_JNI_REQUIRED: '1'
+        run: node --test --test-concurrency=1 test/native_quickjs_jni_test.cjs
       - name: Check bounded downloads and complete audio diagnostics
         run: node --test test/verify_audio_cenc_test.cjs
