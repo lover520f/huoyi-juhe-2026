@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/services/drama_site_content.dart';
 import 'package:fqapp/services/hgtv_content.dart';
+import 'package:fqapp/services/hongguo_remote_config.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -50,6 +51,35 @@ String _hexUpper(List<int> bytes) {
 }
 
 void main() {
+  test('取流候选回落：远程优先 host 挂了退我方自有线路取流', () async {
+    HongguoRemoteConfig.current = HongguoRemoteValues.baseline.copyWith(
+      host: 'api5-normal-sinfonlinec.fqnovel.com',
+      remoteHosts: const ['api5-normal-sinfonlinec.fqnovel.com'],
+    );
+    addTearDown(HongguoRemoteConfig.resetCurrentForTests);
+    final seenHosts = <String>[];
+    final client = HgtvContentClient(
+      MockClient((request) async {
+        seenHosts.add(request.url.host);
+        if (request.url.host.contains('sinfonlinec')) {
+          return http.Response('server error', 500);
+        }
+        final payload =
+            jsonDecode(utf8.decode(request.bodyBytes)) as Map<String, dynamic>;
+        final offset = payload['offset'] as int;
+        return _jsonResponse(
+          _landpageBody([_row('1', '剧一')], hasMore: offset == 0),
+        );
+      }),
+      Random(42),
+    );
+    final page = await client.catalog('real', 1);
+    expect(page.items.map((i) => i.id).toList(), ['1']);
+    // 先试他的（远程优先），挂了回落我方自有 B 线并取到数据。
+    expect(seenHosts.first, 'api5-normal-sinfonlinec.fqnovel.com');
+    expect(seenHosts, contains('api5-normal-sinfonlineb.fqnovel.com'));
+  });
+
   test('分类固定 5 个', () async {
     final client = HgtvContentClient(MockClient((_) async => _jsonResponse({})));
     final categories = await client.categories();

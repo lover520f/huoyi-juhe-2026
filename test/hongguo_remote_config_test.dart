@@ -220,6 +220,96 @@ void main() {
     });
   });
 
+  group('⑦ 自有线路保留', () {
+    const ownB = 'api5-normal-sinfonlineb.fqnovel.com';
+    const remoteC = 'api5-normal-sinfonlinec.fqnovel.com';
+    const remoteD = 'api5-normal-sinfonlined.fqnovel.com';
+
+    test('同步到位：优先用他的，自有仍在候选列且占表头', () async {
+      final fake = _FakeFetch();
+      // 远程表里混入我方自有 B：自有不进远程表、不被顶替。
+      fake.bodies[HongguoRemoteConfig.routesUrl] =
+          '{"routes":["$remoteC","$ownB","$remoteD"]}';
+      expect(await _config(fake).syncNow(), isTrue);
+
+      final current = HongguoRemoteConfig.current;
+      // 优先 host = 远程首位（尝鲜优先）。
+      expect(current.host, remoteC);
+      // 远程表只增：C、D 在列，自有 B 不入远程表。
+      expect(current.remoteHosts, [remoteC, remoteD]);
+      // 候选全表：自有恒占表头，远程随后，逐条可选。
+      expect(current.hostCandidates, [ownB, remoteC, remoteD]);
+      // 尝试序：先他的，其后自有保底。
+      expect(current.attemptHosts, [remoteC, ownB, remoteD]);
+    });
+
+    test('他的 routes 全挂：当前值不动，自有逐条仍可选', () async {
+      final fake = _FakeFetch();
+      fake.bodies[HongguoRemoteConfig.routesUrl] =
+          '{"routes":["$remoteC","$remoteD"]}';
+      expect(await _config(fake).syncNow(), isTrue);
+      final before = HongguoRemoteConfig.current;
+
+      // 全源不可达：同步失败、当前值整表保留。
+      expect(await _config(_FakeFetch()).syncNow(), isFalse);
+      expect(HongguoRemoteConfig.current, before);
+      expect(
+        HongguoRemoteConfig.current.hostCandidates,
+        [ownB, remoteC, remoteD],
+      );
+      expect(
+        HongguoRemoteConfig.current.attemptHosts,
+        contains(ownB),
+      );
+
+      // 从未同步过（冷启全挂）时，候选表就是自有全集本身。
+      HongguoRemoteConfig.resetCurrentForTests();
+      expect(HongguoRemoteValues.baseline.hostCandidates, [ownB]);
+      expect(HongguoRemoteValues.baseline.attemptHosts, [ownB]);
+    });
+
+    test('合并口径：同名不顶替、上限只挤远程、自有恒在', () {
+      final merged = HongguoRemoteRules.merge(
+        base: HongguoRemoteValues.baseline,
+        routeHosts: [
+          for (var i = 1; i <= 10; i++) 'api5-normal-x$i.fqnovel.com',
+        ],
+      );
+      // 上限 8 只挤远程尾部；自有不入远程表、恒占候选表头。
+      expect(merged.remoteHosts.length, HongguoRemoteValues.maxRemoteHosts);
+      expect(merged.remoteHosts, isNot(contains(ownB)));
+      expect(merged.hostCandidates.first, ownB);
+      expect(
+        merged.hostCandidates.length,
+        HongguoRemoteValues.maxRemoteHosts + 1,
+      );
+
+      // 再喂已在列的远程＋自有：远程表一字不变（只增不删、同名不顶替）。
+      final again = HongguoRemoteRules.merge(
+        base: merged,
+        routeHosts: [ownB, merged.remoteHosts.first],
+      );
+      expect(again.remoteHosts, merged.remoteHosts);
+      expect(again.hostCandidates.first, ownB);
+    });
+
+    test('远程表落盘往返：冷启动零联网恢复，自有仍占表头', () async {
+      final fake = _FakeFetch();
+      fake.bodies[HongguoRemoteConfig.routesUrl] =
+          '{"routes":["$remoteC","$remoteD"]}';
+      expect(await _config(fake).syncNow(), isTrue);
+
+      HongguoRemoteConfig.resetCurrentForTests();
+      final counting = _FakeFetch();
+      await _config(counting).ensureLoaded();
+      expect(counting.calls, isEmpty);
+      final current = HongguoRemoteConfig.current;
+      expect(current.host, remoteC);
+      expect(current.remoteHosts, [remoteC, remoteD]);
+      expect(current.hostCandidates, [ownB, remoteC, remoteD]);
+    });
+  });
+
   group('⑥ 镜像刷新', () {
     test('拉到新版后镜像被刷新，冷启动可从镜像恢复 host', () async {
       var stored = '{"routes":["api5-normal-sinfonlinea.fqnovel.com"]}';

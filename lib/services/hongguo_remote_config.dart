@@ -9,6 +9,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// 红果远程配置当前值：签名参数（field21／信封 flags）、线路 host 与
 /// 版本画像。签名栈与取流链只读这里的当前值，来源切换不改变调用方。
+///
+/// 线路口径（2026-12-05 自有线路保留补正）：[host] 是当前优先 host
+/// （远程同步到位时是远程首位、尝鲜优先）；[remoteHosts] 是远程线路
+/// 表，合并只增不删改；我方自有线路 [ownHosts] 不进远程表、由
+/// [hostCandidates] 恒占表头保底——远程全挂时自有逐条仍可选。
 class HongguoRemoteValues {
   const HongguoRemoteValues({
     required this.field21,
@@ -21,6 +26,7 @@ class HongguoRemoteValues {
     required this.deviceBrand,
     required this.osVersion,
     required this.osApi,
+    this.remoteHosts = const [],
   });
 
   /// medusa 字段 21。包内基线 = 369（312 是已知坏值，见
@@ -31,7 +37,52 @@ class HongguoRemoteValues {
   final String flagsHex;
 
   /// 红果 App 取流基址 host（只消费 host，路径仍走自有 POST 家族）。
+  /// 当前优先值：远程同步到位后是远程首位；我方自有线路不靠这个
+  /// 字段保底，靠 [hostCandidates]（见 [ownHosts]）。
   final String host;
+
+  /// 远程同步来的线路表（优先级序）。合并只增不删改、同名不顶替，
+  /// 上限 [maxRemoteHosts] 只挤这张表的尾部；我方自有线路不入此表。
+  final List<String> remoteHosts;
+
+  /// 我方自有取流线路全集（包内写死、与远程并存）：恒占
+  /// [hostCandidates] 表头，任何同步/上限/去重都不许动它们。
+  /// 账号线（sinfonlinea，hongguo_account_sync 自有写死）与网页兜底
+  /// （hongguoduanju.com）不在双通道范围内、不入此表。
+  static const List<String> ownHosts = [
+    'api5-normal-sinfonlineb.fqnovel.com',
+  ];
+
+  /// 远程线路表上限：只挤远程，不挤自有。
+  static const int maxRemoteHosts = 8;
+
+  /// 取流候选全表（登记序）：自有线路恒占表头，其后远程线路表，
+  /// 当前优先 host 若不在表内补在末尾。逐条都可被取流链选中。
+  List<String> get hostCandidates {
+    final out = <String>[];
+    void add(String value) {
+      if (!out.contains(value)) out.add(value);
+    }
+
+    for (final own in ownHosts) {
+      add(own);
+    }
+    for (final remote in remoteHosts) {
+      add(remote);
+    }
+    add(host);
+    return out;
+  }
+
+  /// 取流尝试序：优先 host 先试（远程到位先用他的），其后按候选表
+  /// 逐条回落——自有线路在远程之后第一顺位保底，函数级必达。
+  List<String> get attemptHosts {
+    final out = <String>[host];
+    for (final candidate in hostCandidates) {
+      if (!out.contains(candidate)) out.add(candidate);
+    }
+    return out;
+  }
 
   final int versionCode;
   final String versionName;
@@ -77,6 +128,7 @@ class HongguoRemoteValues {
     String? deviceBrand,
     String? osVersion,
     String? osApi,
+    List<String>? remoteHosts,
   }) {
     return HongguoRemoteValues(
       field21: field21 ?? this.field21,
@@ -89,7 +141,16 @@ class HongguoRemoteValues {
       deviceBrand: deviceBrand ?? this.deviceBrand,
       osVersion: osVersion ?? this.osVersion,
       osApi: osApi ?? this.osApi,
+      remoteHosts: remoteHosts ?? this.remoteHosts,
     );
+  }
+
+  static bool _listEq(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   @override
@@ -104,7 +165,8 @@ class HongguoRemoteValues {
       other.deviceType == deviceType &&
       other.deviceBrand == deviceBrand &&
       other.osVersion == osVersion &&
-      other.osApi == osApi;
+      other.osApi == osApi &&
+      _listEq(other.remoteHosts, remoteHosts);
 
   @override
   int get hashCode => Object.hash(
@@ -118,6 +180,7 @@ class HongguoRemoteValues {
     deviceBrand,
     osVersion,
     osApi,
+    Object.hashAll(remoteHosts),
   );
 }
 
@@ -340,8 +403,11 @@ class HongguoRemoteRules {
     return out;
   }
 
-  /// 合并：线路通道只换 host；协议通道逐项过白名单，缺失或不合
-  /// 的字段保留 [base] 现值（整项不采只针对该字段）。
+  /// 合并：线路通道把远程线路并入远程表（只增不删改、同名不顶替、
+  /// 自有线路不入远程表、上限只挤远程尾部），优先 host 换远程首位
+  /// （尝鲜优先；自有线路由候选表恒占表头保底，不靠这个字段）；
+  /// 协议通道逐项过白名单，缺失或不合的字段保留 [base] 现值
+  /// （整项不采只针对该字段）。
   static HongguoRemoteValues merge({
     required HongguoRemoteValues base,
     List<String> routeHosts = const [],
@@ -349,7 +415,21 @@ class HongguoRemoteRules {
   }) {
     var values = base;
     if (routeHosts.isNotEmpty) {
-      values = values.copyWith(host: routeHosts.first);
+      final merged = <String>[...base.remoteHosts];
+      for (final raw in routeHosts) {
+        final host = raw.trim().toLowerCase();
+        if (!hostOk(host)) continue;
+        if (HongguoRemoteValues.ownHosts.contains(host)) continue;
+        if (!merged.contains(host)) merged.add(host);
+      }
+      while (merged.length > HongguoRemoteValues.maxRemoteHosts) {
+        merged.removeLast();
+      }
+      final first = routeHosts.first.trim().toLowerCase();
+      values = values.copyWith(
+        host: hostOk(first) ? first : base.host,
+        remoteHosts: merged,
+      );
     }
     final field21 = int.tryParse(constants['field21'] ?? '');
     if (field21 != null && field21Ok(field21)) {
@@ -452,6 +532,7 @@ class HongguoRemoteConfig {
   static const String _keyField21 = 'hongguo_remote_field21';
   static const String _keyFlags = 'hongguo_remote_flags';
   static const String _keyHost = 'hongguo_remote_host';
+  static const String _keyRemoteHosts = 'hongguo_remote_hosts';
   static const String _keyVersionCode = 'hongguo_remote_version_code';
   static const String _keyVersionName = 'hongguo_remote_version_name';
   static const String _keyChannel = 'hongguo_remote_channel';
@@ -526,7 +607,7 @@ class HongguoRemoteConfig {
       if (mirror != null) {
         final hosts = HongguoRemoteRules.hostsFromRoutesJson(mirror);
         if (hosts.isNotEmpty) {
-          current = current.copyWith(host: hosts.first);
+          current = HongguoRemoteRules.merge(base: current, routeHosts: hosts);
         }
       }
       unawaited(_syncGuarded());
@@ -619,8 +700,23 @@ class HongguoRemoteConfig {
     final deviceBrand = prefs.getString(_keyDeviceBrand);
     final osVersion = prefs.getString(_keyOsVersion);
     final osApi = prefs.getString(_keyOsApi);
+    // 远程线路表落盘往返：逐条过白名单、自有不入远程表、上限只挤
+    // 远程。旧版没有这张表时为空表——自有线路由候选表恒占表头，
+    // 不受影响。
+    final remoteHosts = <String>[];
+    final storedHosts = prefs.getString(_keyRemoteHosts);
+    if (storedHosts != null) {
+      for (final raw in storedHosts.split('\n')) {
+        final host = raw.trim().toLowerCase();
+        if (!HongguoRemoteRules.hostOk(host)) continue;
+        if (HongguoRemoteValues.ownHosts.contains(host)) continue;
+        if (!remoteHosts.contains(host)) remoteHosts.add(host);
+        if (remoteHosts.length >= HongguoRemoteValues.maxRemoteHosts) break;
+      }
+    }
     // 落盘值同样过白名单：被篡改或旧版写坏的值不采，逐项回基线。
     return HongguoRemoteValues(
+      remoteHosts: remoteHosts,
       field21: field21 != null && HongguoRemoteRules.field21Ok(field21)
           ? field21
           : base.field21,
@@ -664,6 +760,7 @@ class HongguoRemoteConfig {
       await prefs.setInt(_keyField21, values.field21);
       await prefs.setString(_keyFlags, values.flagsHex);
       await prefs.setString(_keyHost, values.host);
+      await prefs.setString(_keyRemoteHosts, values.remoteHosts.join('\n'));
       await prefs.setInt(_keyVersionCode, values.versionCode);
       await prefs.setString(_keyVersionName, values.versionName);
       await prefs.setString(_keyChannel, values.channel);

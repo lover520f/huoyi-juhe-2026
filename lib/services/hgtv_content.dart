@@ -359,67 +359,76 @@ class HgtvContentClient implements DramaSiteContentClient {
     final body = utf8.encode(jsonEncode(payload));
     Object? lastError;
     // 服务端对「不够格的身份」是静默回空：200 但 body 为空。
-    // 两次重试都回空 = 这套身份被拒，标记给下一次构造轮换；
+    // 全部尝试都回空 = 这套身份被拒，标记给下一次构造轮换；
     // 纯网络异常（超时/断连）不算被拒，不标记。
     var sawEmptyBody = false;
-    for (var attempt = 0; attempt < 2; attempt++) {
-      final now = DateTime.now();
-      final query = _appQuery()
-        ..['_rticket'] = now.millisecondsSinceEpoch.toString();
-      final queryString = _hgtvQueryString(query);
-      final url = '${HongguoRemoteConfig.current.baseUrl}$path?$queryString';
-      final headers = hongguoPlayerHeaders(
-        url: url,
-        body: body,
-        now: now,
-        rawQuery: queryString,
-      );
-      headers['User-Agent'] = _identity.profile.userAgent;
-      headers['Accept'] = 'application/json';
-      headers['X-XS-From-Web'] = '0';
-      headers['Sdk-Version'] = '2';
-      headers['Content-Type'] = 'application/json; charset=utf-8';
-      http.Response response;
-      try {
-        response = await _client
-            .post(Uri.parse(url), headers: headers, body: body)
-            .timeout(const Duration(seconds: 20));
-      } catch (error) {
-        lastError = error;
-        continue;
-      }
-      if (response.statusCode != 200) {
-        final httpError =
-            StateError('红果 App 接口 HTTP ${response.statusCode}');
-        lastError = httpError;
-        if (response.statusCode >= 400 && response.statusCode < 500) {
-          throw httpError;
+    // 候选级回落（自有线路保留口径）：尝试序＝优先 host 先行
+    // （远程同步到位先用他的），其后按候选表逐条回落，我方自有
+    // 线路恒在表内保底、必被试到；只有一个候选时保持原地重试
+    // 两次的旧行为。业务错码/4xx 是 host 无关错误，立即抛出、
+    // 不换线路。
+    final attemptHosts = HongguoRemoteConfig.current.attemptHosts;
+    final triesPerHost = attemptHosts.length == 1 ? 2 : 1;
+    for (final host in attemptHosts) {
+      for (var t = 0; t < triesPerHost; t++) {
+        final now = DateTime.now();
+        final query = _appQuery()
+          ..['_rticket'] = now.millisecondsSinceEpoch.toString();
+        final queryString = _hgtvQueryString(query);
+        final url = 'https://$host$path?$queryString';
+        final headers = hongguoPlayerHeaders(
+          url: url,
+          body: body,
+          now: now,
+          rawQuery: queryString,
+        );
+        headers['User-Agent'] = _identity.profile.userAgent;
+        headers['Accept'] = 'application/json';
+        headers['X-XS-From-Web'] = '0';
+        headers['Sdk-Version'] = '2';
+        headers['Content-Type'] = 'application/json; charset=utf-8';
+        http.Response response;
+        try {
+          response = await _client
+              .post(Uri.parse(url), headers: headers, body: body)
+              .timeout(const Duration(seconds: 20));
+        } catch (error) {
+          lastError = error;
+          continue;
         }
-        continue;
-      }
-      final text = utf8.decode(response.bodyBytes);
-      if (text.isEmpty) {
-        sawEmptyBody = true;
-        lastError = StateError('红果 App 接口未返回有效数据');
-        continue;
-      }
-      final decoded = jsonDecode(text);
-      if (decoded is! Map<String, dynamic>) {
-        throw StateError('红果 App 接口返回格式异常');
-      }
-      final code = _anyString(decoded['code']);
-      if (code.isEmpty) {
-        final baseResp = _asMap(decoded['BaseResp']);
-        final alt = _anyString(baseResp['StatusCode']);
-        if (alt.isNotEmpty && alt != '0') {
+        if (response.statusCode != 200) {
+          final httpError =
+              StateError('红果 App 接口 HTTP ${response.statusCode}');
+          lastError = httpError;
+          if (response.statusCode >= 400 && response.statusCode < 500) {
+            throw httpError;
+          }
+          continue;
+        }
+        final text = utf8.decode(response.bodyBytes);
+        if (text.isEmpty) {
+          sawEmptyBody = true;
+          lastError = StateError('红果 App 接口未返回有效数据');
+          continue;
+        }
+        final decoded = jsonDecode(text);
+        if (decoded is! Map<String, dynamic>) {
+          throw StateError('红果 App 接口返回格式异常');
+        }
+        final code = _anyString(decoded['code']);
+        if (code.isEmpty) {
+          final baseResp = _asMap(decoded['BaseResp']);
+          final alt = _anyString(baseResp['StatusCode']);
+          if (alt.isNotEmpty && alt != '0') {
+            await _markIdentityRejected();
+            throw StateError('红果 App 接口暂不可用（$alt）');
+          }
+        } else if (code != '0') {
           await _markIdentityRejected();
-          throw StateError('红果 App 接口暂不可用（$alt）');
+          throw StateError('红果 App 接口暂不可用（$code）');
         }
-      } else if (code != '0') {
-        await _markIdentityRejected();
-        throw StateError('红果 App 接口暂不可用（$code）');
+        return decoded;
       }
-      return decoded;
     }
     if (sawEmptyBody) await _markIdentityRejected();
     throw lastError ?? StateError('红果 App 接口未返回有效数据');
