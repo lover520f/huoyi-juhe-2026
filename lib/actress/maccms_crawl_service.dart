@@ -51,15 +51,44 @@ class MaccmsCrawlRunner implements PausableCrawlRunner {
     WhosDbOpener? dbOpener,
     void Function(String line)? logger,
     this.workerCount = 2,
-  }) : fetcher = fetcher ?? HttpMaccmsFetcher().call,
-       dbOpener = dbOpener ?? _defaultDbOpener,
-       _logger = logger;
+    this.probeCandidateTimeout = const Duration(seconds: 25),
+    this.probeBudget = const Duration(seconds: 60),
+  }) : dbOpener = dbOpener ?? _defaultDbOpener,
+       _logger = logger {
+    if (fetcher != null) {
+      this.fetcher = fetcher;
+    } else {
+      // 生产取页器：逐次尝试经 _log 如实进日志框（对齐
+      // whos 跑批器接线）——取不到不许静默重试；探活走
+      // 它的单次尝试探活口（见 _probeFetcher）。
+      final http = HttpMaccmsFetcher();
+      http.onAttemptLog = _log;
+      _httpFetcher = http;
+      this.fetcher = http.call;
+    }
+  }
 
   final CrawlSiteEntry entry;
   final WhosCrawlSettings settings;
   final String saveDir;
   final WhosCrawlStore store;
-  final MaccmsFetcher fetcher;
+  late final MaccmsFetcher fetcher;
+
+  /// 默认取页器本体（注入假取页器时为 null）：探活要走
+  /// 它的单次尝试口、失败原因也从它身上读。
+  HttpMaccmsFetcher? _httpFetcher;
+
+  /// 探活单候选限时与总预算：坏网络下取页器假死时，探
+  /// 活必在预算内收口给中文结论（生产口径 25 秒/60 秒；
+  /// 测试可调小）。
+  final Duration probeCandidateTimeout;
+  final Duration probeBudget;
+
+  /// 探活取页：默认取页器走单次尝试的探活口（不叠重
+  /// 试），注入的取页器走原口；单候选限时与总预算由
+  /// [probeMaccmsApiDetailed] 在未来层封顶，哪边假死都
+  /// 收得住。
+  MaccmsFetcher get _probeFetcher => _httpFetcher?.probeCall ?? fetcher;
   final WhosDbOpener dbOpener;
   final void Function(String line)? _logger;
 
@@ -243,21 +272,20 @@ class MaccmsCrawlRunner implements PausableCrawlRunner {
     );
     try {
       // ---- 探活：对条目自带地址判定标准接口 ----
+      // 预算收口（2026-12-05 假死修复）：逐候选打日志、
+      // 单候选限时、总预算到点必给中文结论——取页器在手
+      // 机网络下假死时，不再对着静止的「正在探活」干等。
       _stageLabel = '正在探活';
       _report();
-      var sawBody = false;
-      for (final candidate in maccmsApiCandidates(entry.baseUrl)) {
-        final body = await fetcher('$candidate?ac=list&pg=1');
-        if (body.isNotEmpty) sawBody = true;
-        final reply = decodeMaccmsReply(body);
-        if (reply != null && reply['list'] is List) {
-          _apiBase = candidate;
-          break;
-        }
-      }
-      if (_apiBase.isEmpty) {
-        if (sawBody) {
-          _log('[探活] ${entry.name} 回了内容，但不是标准苹果CMS接口');
+      final probe = await probeMaccmsApiDetailed(
+        _probeFetcher,
+        entry.baseUrl,
+        candidateTimeout: probeCandidateTimeout,
+        budget: probeBudget,
+        log: _log,
+      );
+      if (probe.apiBase == null) {
+        if (probe.sawBody) {
           return ImportJobOutcome(
             ok: false,
             error:
@@ -273,6 +301,7 @@ class MaccmsCrawlRunner implements PausableCrawlRunner {
               '请确认网络正常后重新开始；已爬的部分都记着账，下次会接着爬。',
         );
       }
+      _apiBase = probe.apiBase!;
       _log('[探活] ${entry.name} ✓ 标准苹果CMS接口（$_apiBase）');
 
       final cats = await _stageCategories();

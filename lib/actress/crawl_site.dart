@@ -386,63 +386,196 @@ CrawlSiteEntry? crawlSiteById(String id) {
 /// 取页器：给完整 URL 回正文；取不到回空串。测试注入假件。
 typedef MaccmsFetcher = Future<String> Function(String url);
 
-/// 苹果CMS 取页实现：dart:io 直取（资源站多为直连口），
-/// 30 秒超时、失败重试 1 次；代理读环境变量（桌面/测试环
-/// 境有 egress 代理；手机上没有就是直连，梯子由系统承接）。
+/// 取页失败分类（探活与日志据此给中文结论：是超时、连
+/// 不上、站点回了错码，还是回包是空的——不许一律吞成
+/// 「没取到」）。
+enum MaccmsFetchFailureKind { timeout, network, badStatus, empty }
+
+/// 一次取页失败的原因（短句，给日志与探活结论用）。
+class MaccmsFetchFailure {
+  const MaccmsFetchFailure(this.kind, this.detail);
+
+  final MaccmsFetchFailureKind kind;
+
+  /// 中文短句（如「超时（20 秒没取到）」）。
+  final String detail;
+}
+
+/// 苹果CMS 取页实现：dart:io 直取（资源站多为直连口）。
+///
+/// 三个口径（2026-12-05 假死修复，对齐 whos 取页器）：
+/// - **全程总时限**：单次尝试从 getUrl 起算封顶
+///   （[attemptTimeout]）——连接（含 DNS 解析）、发请求、
+///   读正文共用一条线，超时强断连接收口。此前 getUrl 没
+///   包超时、connectionTimeout 又不含 DNS，手机上 DNS 被
+///   VPN/网络拖住时这一句能长时间不返、整条探活假死。
+/// - **逐次尝试日志**：失败不许静默吞掉——第几次、失败类
+///   别经 [onAttemptLog] 出声；最近一次失败记在
+///   [lastFailure]（成功清零），探活据此给结论。
+/// - **代理口径同 whos**：读环境变量，NO_PROXY 名单内的
+///   主机直连（桌面/测试环境有 egress 代理；手机上没有
+///   就是直连，梯子由系统承接）。
 class HttpMaccmsFetcher {
-  HttpMaccmsFetcher({HttpClient Function()? clientFactory})
-    : _clientFactory = clientFactory ?? (() => HttpClient());
+  HttpMaccmsFetcher({
+    HttpClient Function()? clientFactory,
+    Future<void> Function(Duration)? sleep,
+    this.attemptTimeout = const Duration(seconds: 20),
+    this.maxAttempts = 2,
+    this.retryDelay = const Duration(seconds: 2),
+  }) : _clientFactory = clientFactory ?? (() => HttpClient()),
+       _sleep = sleep ?? Future.delayed;
 
   final HttpClient Function() _clientFactory;
+  final Future<void> Function(Duration) _sleep;
+
+  /// 单次尝试总时限（从 getUrl 起算封顶）。
+  final Duration attemptTimeout;
+
+  /// 常规取页的尝试次数（首取＋重试）。
+  final int maxAttempts;
+
+  /// 重试间隔。
+  final Duration retryDelay;
+
+  /// 最近一次取页失败的原因（成功后清零）。
+  MaccmsFetchFailure? lastFailure;
+
+  /// 逐次尝试日志出口（服务层接进日志框：取不到不许静
+  /// 默重试，第几次、什么错——只打中文短句）。
+  void Function(String message)? onAttemptLog;
 
   Future<String> call(String url) async {
-    for (var attempt = 0; attempt < 2; attempt++) {
-      if (attempt > 0) {
-        await Future<void>.delayed(const Duration(seconds: 2));
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (attempt > 1) await _sleep(retryDelay);
+      final (body, failure) = await _fetchOnce(url);
+      if (body != null && body.isNotEmpty) {
+        lastFailure = null;
+        return body;
       }
-      try {
-        final body = await _fetchOnce(url);
-        if (body != null && body.isNotEmpty) return body;
-      } catch (_) {
-        // 单次失败不抛：重试一次。
+      final f =
+          failure ??
+          const MaccmsFetchFailure(MaccmsFetchFailureKind.empty, '回包是空的');
+      lastFailure = f;
+      if (attempt < maxAttempts) {
+        onAttemptLog?.call(
+          '取页第 $attempt 次没取到（${f.detail}），'
+          '${retryDelay.inSeconds} 秒后重试：$url',
+        );
+      } else {
+        onAttemptLog?.call('取页第 $attempt 次没取到（${f.detail}）：$url');
       }
     }
     return '';
   }
 
-  Future<String?> _fetchOnce(String url) async {
+  /// 探活专用取页：单次尝试、不叠重试（探活的候选限时
+  /// 与总预算在探活层另行封顶）；失败原因同样记
+  /// [lastFailure]，日志由探活层逐候选打。
+  Future<String> probeCall(String url) async {
+    final (body, failure) = await _fetchOnce(url);
+    if (body != null && body.isNotEmpty) {
+      lastFailure = null;
+      return body;
+    }
+    lastFailure =
+        failure ??
+        const MaccmsFetchFailure(MaccmsFetchFailureKind.empty, '回包是空的');
+    return '';
+  }
+
+  /// 单次尝试：全程包在 [attemptTimeout] 里（从 getUrl
+  /// 起算），到点强断连接让挂在 DNS/建连/读正文上的等
+  /// 待立即收口。回 (正文, null) 或 (null, 失败分类)。
+  Future<(String?, MaccmsFetchFailure?)> _fetchOnce(String url) async {
     final client = _clientFactory();
     try {
-      final proxy =
-          Platform.environment['HTTPS_PROXY'] ??
-          Platform.environment['https_proxy'] ??
-          Platform.environment['HTTP_PROXY'] ??
-          Platform.environment['http_proxy'];
-      if (proxy != null && proxy.isNotEmpty) {
-        client.findProxy = (uri) => 'PROXY ${Uri.parse(proxy).authority}';
-      }
-      client.connectionTimeout = const Duration(seconds: 30);
-      final request = await client.getUrl(Uri.parse(url));
-      request.headers.set(
-        HttpHeaders.userAgentHeader,
-        'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
-        'Chrome/120.0 Mobile Safari/537.36',
+      _applyProxy(client);
+      client.connectionTimeout = attemptTimeout;
+      final (:statusCode, :body) = await _fetchRaw(client, url).timeout(
+        attemptTimeout,
+        onTimeout: () {
+          client.close(force: true);
+          throw TimeoutException('取页超过 ${attemptTimeout.inSeconds} 秒');
+        },
       );
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      final response = await request.close().timeout(
-        const Duration(seconds: 30),
-      );
-      if (response.statusCode != 200) {
-        await response.drain<void>();
-        return null;
+      if (statusCode != 200) {
+        return (
+          null,
+          MaccmsFetchFailure(
+            MaccmsFetchFailureKind.badStatus,
+            '站点回了 HTTP $statusCode',
+          ),
+        );
       }
-      return await response
-          .transform(utf8.decoder)
-          .join()
-          .timeout(const Duration(seconds: 30));
+      if (body.isEmpty) {
+        return (
+          null,
+          const MaccmsFetchFailure(MaccmsFetchFailureKind.empty, '回包是空的'),
+        );
+      }
+      return (body, null);
+    } on TimeoutException {
+      return (
+        null,
+        MaccmsFetchFailure(
+          MaccmsFetchFailureKind.timeout,
+          '超时（${attemptTimeout.inSeconds} 秒没取到）',
+        ),
+      );
+    } catch (_) {
+      return (
+        null,
+        const MaccmsFetchFailure(MaccmsFetchFailureKind.network, '网络连不上'),
+      );
     } finally {
       client.close(force: true);
     }
+  }
+
+  /// 一次裸取：回状态码与正文（正文按 UTF-8 解；非 200
+  /// 只排空回状态码）。总时限由 [_fetchOnce] 在外层包。
+  Future<({int statusCode, String body})> _fetchRaw(
+    HttpClient client,
+    String url,
+  ) async {
+    final request = await client.getUrl(Uri.parse(url));
+    request.headers.set(
+      HttpHeaders.userAgentHeader,
+      'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
+      'Chrome/120.0 Mobile Safari/537.36',
+    );
+    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    final response = await request.close();
+    if (response.statusCode != 200) {
+      await response.drain<void>();
+      return (statusCode: response.statusCode, body: '');
+    }
+    final body = await response.transform(utf8.decoder).join();
+    return (statusCode: 200, body: body);
+  }
+
+  /// 环境代理接线（与 whos 取页器同口径）：有代理变量才
+  /// 挂；NO_PROXY 名单内的主机直连，免得本地/内网地址被
+  /// 代理带偏。
+  void _applyProxy(HttpClient client) {
+    final proxy =
+        Platform.environment['HTTPS_PROXY'] ??
+        Platform.environment['https_proxy'] ??
+        Platform.environment['HTTP_PROXY'] ??
+        Platform.environment['http_proxy'];
+    if (proxy == null || proxy.isEmpty) return;
+    final authority = Uri.parse(proxy).authority;
+    final noProxy =
+        (Platform.environment['NO_PROXY'] ??
+                Platform.environment['no_proxy'] ??
+                '')
+            .split(',')
+            .map((e) => e.trim().toLowerCase())
+            .where((e) => e.isNotEmpty)
+            .toSet();
+    client.findProxy = (uri) => noProxy.contains(uri.host.toLowerCase())
+        ? 'DIRECT'
+        : 'PROXY $authority';
   }
 }
 
@@ -472,12 +605,56 @@ Map<String, Object?>? decodeMaccmsReply(String body) {
 /// 回命中的接口根（含候选路径）；全不中回 null——调用方
 /// 据此给「暂不支持这个站的爬法」，不许硬爬。
 Future<String?> probeMaccmsApi(MaccmsFetcher fetcher, String baseUrl) async {
+  final result = await probeMaccmsApiDetailed(fetcher, baseUrl);
+  return result.apiBase;
+}
+
+/// 探活结果：命中的接口根（没探到为 null）＋是否收到过
+/// 任何回包正文——调用方据此分清「回了内容但不是标准
+/// 接口」与「根本没连上」两种结论。
+typedef MaccmsProbeResult = ({String? apiBase, bool sawBody});
+
+/// 探活（带预算收口）：逐候选打日志（命中不打、由调用
+/// 方报喜）、单候选限时 [candidateTimeout]、总预算
+/// [budget]——取页器或网络假死（连接永不返回）时探活必
+/// 在预算内收口，不再让用户对着静止的「正在探活」干等
+/// （2026-12-05 假死修复：此前无总时限、无日志，最坏约
+/// 6 分钟全程零反馈）。
+Future<MaccmsProbeResult> probeMaccmsApiDetailed(
+  MaccmsFetcher fetcher,
+  String baseUrl, {
+  Duration candidateTimeout = const Duration(seconds: 25),
+  Duration budget = const Duration(seconds: 60),
+  void Function(String message)? log,
+}) async {
+  final watch = Stopwatch()..start();
+  var sawBody = false;
   for (final candidate in maccmsApiCandidates(baseUrl)) {
-    final body = await fetcher('$candidate?ac=list&pg=1');
+    final remaining = budget - watch.elapsed;
+    if (remaining <= Duration.zero) break;
+    final limit = candidateTimeout < remaining ? candidateTimeout : remaining;
+    final host = Uri.parse(candidate).host;
+    var body = '';
+    var timedOut = false;
+    try {
+      body = await fetcher('$candidate?ac=list&pg=1').timeout(limit);
+    } on TimeoutException {
+      timedOut = true;
+    }
+    if (body.isNotEmpty) sawBody = true;
     final reply = decodeMaccmsReply(body);
-    if (reply != null && reply['list'] is List) return candidate;
+    if (reply != null && reply['list'] is List) {
+      return (apiBase: candidate, sawBody: true);
+    }
+    if (timedOut) {
+      log?.call('[探活] $host 迟迟没回音（探活限时已到，跳过这个候选）');
+    } else if (body.isNotEmpty) {
+      log?.call('[探活] $host 回了内容，但不是标准苹果CMS接口');
+    } else {
+      log?.call('[探活] $host 没连上');
+    }
   }
-  return null;
+  return (apiBase: null, sawBody: sawBody);
 }
 
 /// 分类一条（provide 回包 class 数组）。
