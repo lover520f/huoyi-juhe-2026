@@ -23,6 +23,7 @@ import 'dart:io';
 
 import 'dart:ui' show ImageFilter;
 
+import 'hiker/haikuo_clipboard_global.dart';
 import 'pages/home_page.dart';
 import 'pages/audio_page.dart';
 import 'pages/cached_books_page.dart';
@@ -395,11 +396,15 @@ class _FqAppState extends State<FqApp> {
     // 没有原生接收侧，绑定后两路来源都自然静默。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ExternalIntakePresenter.instance.bind(_navigatorKey);
+      // 海阔口令全局守望（2026-12-05 定版）：不绑页面，App 在
+      // 前台时剪贴板有海阔口令就在当前界面弹导入确认。
+      HaikuoClipboardGlobalWatcher.instance.bind(_navigatorKey);
     });
   }
 
   @override
   void dispose() {
+    HaikuoClipboardGlobalWatcher.instance.unbind();
     BackendService.instance.cancelStartupTimeout();
     _audioRoutes.dispose();
     super.dispose();

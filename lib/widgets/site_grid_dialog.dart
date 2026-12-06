@@ -1,9 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../hiker/haikuo_clipboard.dart';
+import '../hiker/hiker_sites.dart';
 import '../services/adult_site_order.dart';
 import '../services/idj_plugin_store.dart';
+import '../services/playlet_share.dart';
 import '../services/site_health.dart';
 import '../services/site_thumb_cache.dart';
 import '../services/source_registry.dart';
@@ -175,6 +179,14 @@ Future<String?> showSiteGridDialog({
 
   /// 插件仓库注入缝：不传用登记表的共用实例；测试 / 预览传假的。
   IdjPluginStore? pluginStore,
+
+  /// 海阔站并入插件区（2026-12-05 海阔移植一期）：开时插件区
+  /// 对账把海阔站条目一并合并进来（与 idj 插件站共用一个区），
+  /// 海阔条目长按出卸载/分享菜单（走下面两个回调）。只有影视区
+  /// 两个调用点传 true，其余调用点行为不变。
+  bool enableHikerInPluginZone = false,
+  Future<bool> Function(SiteGridEntry entry)? onUninstallHiker,
+  Future<String?> Function(SiteGridEntry entry)? onShareHiker,
 }) async {
   if (sites.isEmpty && !enablePluginZone) return null;
   final screenHeight = MediaQuery.of(context).size.height;
@@ -196,6 +208,9 @@ Future<String?> showSiteGridDialog({
         thumbImageBuilder: thumbImageBuilder,
         enablePluginZone: enablePluginZone,
         pluginStore: pluginStore,
+        enableHikerInPluginZone: enableHikerInPluginZone,
+        onUninstallHiker: onUninstallHiker,
+        onShareHiker: onShareHiker,
       );
     },
   );
@@ -218,6 +233,9 @@ class SiteGridDialog extends StatefulWidget {
     this.thumbImageBuilder,
     this.enablePluginZone = false,
     this.pluginStore,
+    this.enableHikerInPluginZone = false,
+    this.onUninstallHiker,
+    this.onShareHiker,
   });
 
   final List<SiteGridEntry> sites;
@@ -245,6 +263,11 @@ class SiteGridDialog extends StatefulWidget {
   /// 插件区开关与仓库注入缝（见 [showSiteGridDialog] 同名参数）。
   final bool enablePluginZone;
   final IdjPluginStore? pluginStore;
+
+  /// 海阔并区开关与长按回调（见 [showSiteGridDialog] 同名参数）。
+  final bool enableHikerInPluginZone;
+  final Future<bool> Function(SiteGridEntry entry)? onUninstallHiker;
+  final Future<String?> Function(SiteGridEntry entry)? onShareHiker;
 
   @override
   State<SiteGridDialog> createState() => _SiteGridDialogState();
@@ -356,6 +379,28 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
             group: oldGroups[entry.id] ?? entry.group,
           ),
       ];
+      if (widget.enableHikerInPluginZone) {
+        // 海阔站与插件站共用一个区：对账时按海阔仓库的现行清单
+        // 一并合并（装/卸在别处发生过时这里也是最新的）。
+        try {
+          final hiker = await hikerPluginZoneEntries();
+          fresh.addAll([
+            for (final entry in hiker)
+              (
+                id: entry.id,
+                name: entry.name,
+                zone: entry.zone,
+                group: oldGroups[entry.id] ?? entry.group,
+              ),
+          ]);
+        } catch (_) {
+          // 海阔对账失败不打断选站：保留调用方给的海阔条目。
+          fresh.addAll([
+            for (final entry in _entries)
+              if (isHikerSiteId(entry.id)) entry,
+          ]);
+        }
+      }
       setState(() {
         _entries = [
           for (final entry in _entries)
@@ -423,6 +468,161 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
   /// 有删/藏执行入口时才挂。
   bool _canDelete(SiteGridEntry entry) =>
       entry.zone != SiteGridZone.plugin && widget.onDeleteSite != null;
+
+  /// 海阔条目挂长按菜单（卸载/分享）：只在调用方开了并区并给了
+  /// 回调时。海阔条目同在插件区，但不走插件站那套「弹窗不挂
+  /// 长按」的口径——用户 2026-12-05 令海阔站长按卸载/分享就挂
+  /// 在这个共用区里。
+  bool _canHikerMenu(SiteGridEntry entry) =>
+      widget.enableHikerInPluginZone &&
+      isHikerSiteId(entry.id) &&
+      (widget.onUninstallHiker != null || widget.onShareHiker != null);
+
+  /// 海阔条目长按菜单：卸载（确认后真删、列表当场摘行）/ 分享
+  /// （编海阔口令复制到剪切板 + 中文提示）。
+  Future<void> _showHikerMenu(SiteGridEntry entry) async {
+    final action = await showDialog<String>(
+      context: context,
+      builder: (menuContext) => XpAlertDialog(
+        key: const ValueKey('site-grid-hiker-menu'),
+        backgroundColor: moyiSheetFill,
+        title: Text(
+          entry.name,
+          style: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.onShareHiker != null)
+              ListTile(
+                key: const ValueKey('site-grid-hiker-share'),
+                leading: const Icon(Icons.share_outlined, color: moyiCyan),
+                title: const Text(
+                  '分享',
+                  style: TextStyle(color: Colors.white, fontSize: 15),
+                ),
+                subtitle: const Text(
+                  '编成海阔口令复制到剪切板，粘贴给朋友就能导入',
+                  style: TextStyle(color: moyiMutedOnDark, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(menuContext, 'share'),
+              ),
+            if (widget.onUninstallHiker != null)
+              ListTile(
+                key: const ValueKey('site-grid-hiker-uninstall'),
+                leading: const Icon(
+                  Icons.delete_outline,
+                  color: Colors.redAccent,
+                ),
+                title: const Text(
+                  '卸载',
+                  style: TextStyle(color: Colors.white, fontSize: 15),
+                ),
+                subtitle: const Text(
+                  '从站点列表移除，规则一并删除',
+                  style: TextStyle(color: moyiMutedOnDark, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(menuContext, 'uninstall'),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('site-grid-hiker-menu-cancel'),
+            onPressed: () => Navigator.pop(menuContext),
+            child: const Text('取消'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'share') {
+      await _shareHiker(entry);
+    } else if (action == 'uninstall') {
+      await _confirmUninstallHiker(entry);
+    }
+  }
+
+  Future<void> _shareHiker(SiteGridEntry entry) async {
+    final handler = widget.onShareHiker;
+    if (handler == null) return;
+    final code = await handler(entry);
+    if (!mounted) return;
+    if (code == null || code.isEmpty) {
+      _snackHere('分享失败，这条规则读不出来了');
+      return;
+    }
+    // 先复制口令（保底路，任务口径）；系统分享面板走现行
+    // SharePlusLite 现成路一并调起，调不起来就只留复制结果。
+    await Clipboard.setData(ClipboardData(text: code));
+    // 自复制登记：这份口令是 App 自己复制出去的，全局剪贴板
+    // 检测再读到时不回弹（护栏二）。
+    await markHaikuoClipboardSelfCopy(code);
+    final outcome = await SharePlusLite.share(title: '海阔规则分享', text: code);
+    if (!mounted) return;
+    _snackHere(
+      outcome == ShareLaunchOutcome.launched
+          ? '口令已复制，也已打开系统分享'
+          : '海阔口令已复制，粘贴给朋友就能导入',
+    );
+  }
+
+  /// 卸载确认（口径对齐 [_confirmDelete] 的导入站删除）：确认后
+  /// 调调用方执行入口真删，成了把该行从列表摘掉。若该站正被选
+  /// 为当前站，弹窗关闭后由调用方的现行回落逻辑处理（与删导入
+  /// 站同路：picked 为空时回落校正）。
+  Future<void> _confirmUninstallHiker(SiteGridEntry entry) async {
+    final handler = widget.onUninstallHiker;
+    if (handler == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (confirmContext) => XpAlertDialog(
+        key: const ValueKey('site-grid-hiker-uninstall-confirm'),
+        backgroundColor: moyiSheetFill,
+        title: const Text(
+          '卸载海阔站',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+          ),
+        ),
+        content: Text(
+          '确定卸载「${entry.name}」吗？卸载后从站点列表移除，规则一并删除。操作不可恢复。',
+          style: const TextStyle(fontSize: 14, color: moyiBodyOnDark),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('site-grid-hiker-uninstall-cancel'),
+            onPressed: () => Navigator.pop(confirmContext, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            key: const ValueKey('site-grid-hiker-uninstall-ok'),
+            onPressed: () => Navigator.pop(confirmContext, true),
+            child: const Text('卸载', style: TextStyle(color: Colors.redAccent)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final done = await handler(entry);
+    if (!mounted || !done) return;
+    setState(() {
+      _entries.removeWhere((item) => item.id == entry.id);
+    });
+    _snackHere('已卸载「${entry.name}」');
+  }
+
+  void _snackHere(String text) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(text), duration: const Duration(seconds: 2)),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -773,7 +973,11 @@ class _SiteGridDialogState extends State<SiteGridDialog> {
     final tile = InkWell(
       key: ValueKey('site-grid-row-${entry.id}'),
       onTap: () => Navigator.pop(context, entry.id),
-      onLongPress: _canDelete(entry) ? () => _confirmDelete(entry) : null,
+      onLongPress: _canHikerMenu(entry)
+          ? () => _showHikerMenu(entry)
+          : _canDelete(entry)
+          ? () => _confirmDelete(entry)
+          : null,
       borderRadius: BorderRadius.circular(12),
       child: Container(
         decoration: BoxDecoration(

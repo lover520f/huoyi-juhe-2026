@@ -2,6 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../hiker/haikuo_clipboard.dart';
+import '../hiker/haikuo_codec.dart';
+import '../hiker/haikuo_program.dart';
+import '../hiker/hiker_sites.dart';
 import '../services/file_text_picker.dart';
 import '../services/local_file_import.dart';
 import '../services/source_registry.dart';
@@ -36,7 +40,13 @@ class SiteImportFlowResult {
 
 /// 跑完整条分流：分流框 → 本地多选或远程配置（含各自的进度 /
 /// 汇总 / 成功提示框）。用户取消或没导成任何站时返回空结果。
-Future<SiteImportFlowResult> runSiteImportFlow(BuildContext context) async {
+/// [includeHikerRoute] 只在影视区两个调用点传 true：分流框多出
+/// 「导入海阔规则」一路（文件/口令/链接），导完的海阔站 id 带
+/// `hiker:` 前缀回给调用方落插件区定位；其余区不传、行为不变。
+Future<SiteImportFlowResult> runSiteImportFlow(
+  BuildContext context, {
+  bool includeHikerRoute = false,
+}) async {
   final route = await showDialog<String>(
     context: context,
     builder: (dialogContext) => XpAlertDialog(
@@ -66,6 +76,20 @@ Future<SiteImportFlowResult> runSiteImportFlow(BuildContext context) async {
             ),
             onTap: () => Navigator.pop(dialogContext, 'local'),
           ),
+          if (includeHikerRoute)
+            ListTile(
+              key: const ValueKey('site-import-route-hiker'),
+              leading: const Icon(Icons.waves_outlined, color: moyiCyan),
+              title: const Text(
+                '导入海阔规则',
+                style: TextStyle(color: Colors.white, fontSize: 15),
+              ),
+              subtitle: const Text(
+                '海阔小程序规则：选文件、粘贴口令或填链接，导入后进站点列表「插件区」',
+                style: TextStyle(color: moyiMutedOnDark, fontSize: 12),
+              ),
+              onTap: () => Navigator.pop(dialogContext, 'hiker'),
+            ),
           ListTile(
             key: const ValueKey('site-import-route-remote'),
             leading: const Icon(Icons.cloud_download_outlined, color: moyiCyan),
@@ -94,14 +118,245 @@ Future<SiteImportFlowResult> runSiteImportFlow(BuildContext context) async {
     return const SiteImportFlowResult([]);
   }
   if (route == 'local') return _importLocalFilesFlow(context);
+  if (route == 'hiker') return _importHikerFlow(context);
   return _importRemoteConfigFlow(context);
+}
+
+/// 海阔规则支路：子选（选文件 / 粘贴口令 / 填链接）→ 海阔仓库
+/// 同一条导入链 → 汇总框。导成的站 id 带 `hiker:` 前缀返回，
+/// 调用方重开弹窗时落插件区定位。
+Future<SiteImportFlowResult> _importHikerFlow(BuildContext context) async {
+  final sub = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) => XpAlertDialog(
+      key: const ValueKey('hiker-import-route-dialog'),
+      backgroundColor: moyiSheetFill,
+      title: const Text(
+        '导入海阔规则',
+        style: TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.w600,
+          color: Colors.white,
+        ),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            key: const ValueKey('hiker-import-route-file'),
+            leading: const Icon(Icons.folder_open, color: moyiCyan),
+            title: const Text(
+              '选文件',
+              style: TextStyle(color: Colors.white, fontSize: 15),
+            ),
+            subtitle: const Text(
+              '规则 JSON / 口令文本 / zip 包，可多选',
+              style: TextStyle(color: moyiMutedOnDark, fontSize: 12),
+            ),
+            onTap: () => Navigator.pop(dialogContext, 'file'),
+          ),
+          ListTile(
+            key: const ValueKey('hiker-import-route-code'),
+            leading: const Icon(Icons.content_paste, color: moyiCyan),
+            title: const Text(
+              '粘贴口令',
+              style: TextStyle(color: Colors.white, fontSize: 15),
+            ),
+            subtitle: const Text(
+              '海阔 ￥ 口令、rule:// 或规则 JSON 文本',
+              style: TextStyle(color: moyiMutedOnDark, fontSize: 12),
+            ),
+            onTap: () => Navigator.pop(dialogContext, 'code'),
+          ),
+          ListTile(
+            key: const ValueKey('hiker-import-route-url'),
+            leading: const Icon(Icons.link, color: moyiCyan),
+            title: const Text(
+              '填链接',
+              style: TextStyle(color: Colors.white, fontSize: 15),
+            ),
+            subtitle: const Text(
+              '规则文件的 http(s) 地址',
+              style: TextStyle(color: moyiMutedOnDark, fontSize: 12),
+            ),
+            onTap: () => Navigator.pop(dialogContext, 'url'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('hiker-import-route-cancel'),
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('取消'),
+        ),
+      ],
+    ),
+  );
+  if (sub == null || !context.mounted) {
+    return const SiteImportFlowResult([]);
+  }
+  final importedIds = <String>[];
+  final failures = <String>[];
+  final replacedNames = <String>[];
+  var importedCount = 0;
+  HaikuoBatchImportResult? batchResult;
+
+  void collect(HaikuoImportResult result) {
+    importedCount += result.total;
+    for (final program in [...result.added, ...result.updated]) {
+      importedIds.add(hikerSiteIdOf(program));
+    }
+    failures.addAll(result.notes);
+    replacedNames.addAll(result.replacedNames);
+  }
+
+  void collectBatch(HaikuoBatchImportResult batch) {
+    batchResult = batch;
+    for (final entry in batch.entries) {
+      final result = entry.result;
+      if (result != null) collect(result);
+    }
+  }
+
+  try {
+    switch (sub) {
+      case 'file':
+        final files = await pickTextFiles(
+          label: '海阔规则文件',
+          extensions: const ['json', 'txt', 'zip'],
+        );
+        for (final file in files) {
+          final bytes = file.bytes;
+          if (bytes == null) {
+            failures.add('「${file.name}」没读出来');
+            continue;
+          }
+          try {
+            collect(await haikuoStore.importBytes(bytes, origin: '文件'));
+          } catch (e) {
+            failures.add(
+              '「${file.name}」${e is HaikuoFormatException ? e.message : '导入失败'}',
+            );
+          }
+        }
+      case 'code':
+        final text = await _promptHikerText(
+          context,
+          title: '粘贴海阔口令',
+          hint: '把 ￥ 口令、rule:// 或规则 JSON 粘贴到这里',
+          actionLabel: '导入',
+        );
+        if (text != null && text.trim().isNotEmpty) {
+          // 整段里有多条口令（批量分享格式：名牌＋云短码成段，
+          // 或多条口令混排）走批量路：逐条导、逐条同名替换、
+          // 成败逐条记账；单条仍走老路不回归。
+          if (HaikuoCodec.extractShareEntries(text).length >= 2 ||
+              HaikuoClipboardScan.extract(text).length >= 2) {
+            collectBatch(await haikuoStore.importTextBatch(text, origin: '口令'));
+          } else {
+            collect(await haikuoStore.importText(text, origin: '口令'));
+          }
+        }
+      case 'url':
+        final url = await _promptHikerText(
+          context,
+          title: '填规则链接',
+          hint: 'https://… 规则文件地址',
+          actionLabel: '导入',
+        );
+        if (url != null && url.trim().isNotEmpty) {
+          collect(await haikuoStore.importUrl(url.trim()));
+        }
+    }
+  } on HaikuoFormatException catch (e) {
+    failures.add(e.message);
+  } catch (_) {
+    failures.add('导入失败，请换个文件或口令再试');
+  }
+  if (!context.mounted) return SiteImportFlowResult(importedIds);
+  if (batchResult != null) {
+    // 批量路汇总：成功逐条列名、失败逐条列名＋原因（batch.summary
+    // 已组好），同名替换逐条点名。
+    final batch = batchResult!;
+    await _showImportMessageDialog(
+      context,
+      batch.failureCount == 0 ? '导入完成' : '批量导入结果',
+      [
+        batch.summary,
+        for (final name in batch.replacedNames) '已替换同名规则「$name」',
+        if (batch.totalImported > 0) '导入的站在站点列表「插件区」里',
+      ].join('\n'),
+    );
+    return SiteImportFlowResult(importedIds);
+  }
+  if (importedCount > 0) {
+    await _showImportMessageDialog(
+      context,
+      '导入完成',
+      '已导入 $importedCount 个海阔站，在站点列表「插件区」里'
+          '${replacedNames.isEmpty ? '' : '\\n${replacedNames.map((name) => '已替换同名规则「$name」').join('\\n')}'}'
+          '${failures.isEmpty ? '' : '\\n另有 ${failures.length} 条没导成：${failures.first}'}',
+    );
+  } else if (failures.isNotEmpty) {
+    await _showImportMessageDialog(context, '没导成', failures.first);
+  }
+  return SiteImportFlowResult(importedIds);
+}
+
+/// 口令/链接共用的单行（口令多行）输入框：确认回文本、取消回 null。
+Future<String?> _promptHikerText(
+  BuildContext context, {
+  required String title,
+  required String hint,
+  required String actionLabel,
+}) async {
+  final controller = TextEditingController();
+  final result = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) => XpAlertDialog(
+      key: const ValueKey('hiker-import-text-dialog'),
+      backgroundColor: moyiSheetFill,
+      title: Text(
+        title,
+        style: const TextStyle(
+          fontSize: 16,
+          fontWeight: FontWeight.w600,
+          color: Colors.white,
+        ),
+      ),
+      content: TextField(
+        key: const ValueKey('hiker-import-text-field'),
+        controller: controller,
+        maxLines: 5,
+        minLines: 1,
+        style: const TextStyle(color: Colors.white, fontSize: 14),
+        decoration: InputDecoration(
+          hintText: hint,
+          hintStyle: const TextStyle(color: moyiMutedOnDark, fontSize: 13),
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('hiker-import-text-cancel'),
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('取消'),
+        ),
+        TextButton(
+          key: const ValueKey('hiker-import-text-ok'),
+          onPressed: () => Navigator.pop(dialogContext, controller.text),
+          child: Text(actionLabel, style: const TextStyle(color: moyiGold)),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  return result;
 }
 
 /// 本地多选支路：选文件（多选）→ 进度框（第 i/N 个：文件名）→
 /// 逐个登记 → 汇总框（成功/失败计数 + 未成功文件名与原因）。
-Future<SiteImportFlowResult> _importLocalFilesFlow(
-  BuildContext context,
-) async {
+Future<SiteImportFlowResult> _importLocalFilesFlow(BuildContext context) async {
   List<PickedTextFile> files;
   try {
     files = await pickTextFiles(
@@ -110,11 +365,7 @@ Future<SiteImportFlowResult> _importLocalFilesFlow(
     );
   } catch (e) {
     if (context.mounted) {
-      await _showImportMessageDialog(
-        context,
-        '选文件失败',
-        importFailureZh(e),
-      );
+      await _showImportMessageDialog(context, '选文件失败', importFailureZh(e));
     }
     return const SiteImportFlowResult([]);
   }
@@ -365,10 +616,7 @@ class _RemoteConfigDialogState extends State<_RemoteConfigDialog> {
                   child: Text(
                     picked?.name ?? '',
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: moyiBodyOnDark,
-                      fontSize: 12,
-                    ),
+                    style: const TextStyle(color: moyiBodyOnDark, fontSize: 12),
                   ),
                 ),
               ],

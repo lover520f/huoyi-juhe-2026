@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../cloud_drive/cloud_multimedia_body.dart';
+import '../hiker/hiker_sites.dart';
 import '../models/home_cell.dart';
 import '../models/media_item.dart';
 import '../services/api_client.dart';
@@ -504,7 +505,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   /// 远程配置，见 site_import_flow.dart），不跳站源管理页；
   /// 导完重开对应弹窗、落到新站所在区并滚动定位。
   Future<void> _importSitesThenReopenFilmList() async {
-    final result = await runSiteImportFlow(context);
+    final result = await runSiteImportFlow(context, includeHikerRoute: true);
     if (!mounted) return;
     await _openFilmSiteList(landOnSiteIds: result.importedSiteIds);
   }
@@ -530,6 +531,10 @@ class _HomePageState extends ConsumerState<HomePage> {
     // 装载在后台继续，点站时由登记表那侧再等一程。
     await SourceRegistry.instance.load();
     if (!mounted) return;
+    // 打开站点列表时查一次剪切板海阔口令（与全局守望同一条
+    // 全局检测路、同一套护栏）：有新口令先弹窗导入。
+    await maybePromptHaikuoClipboardImportGlobally(context);
+    if (!mounted) return;
     // 站点库行缺席（静默装库失败）时用包内资产直读兜底组表：
     // 内置站显示不押在装库成败上（2026-11-29 考古定案）。
     final entries = videoZoneSiteEntries(SourceRegistry.instance.custom);
@@ -537,21 +542,24 @@ class _HomePageState extends ConsumerState<HomePage> {
     // 图即可定案，不再无声全 0。
     final loadFailureHint = null;
     if (!mounted) return;
+    // 海阔站并入插件区（与 idj 插件站共用一个区），口径同影视页。
+    final entriesWithHiker = [...entries, ...await hikerPluginZoneEntries()];
+    if (!mounted) return;
     SiteGridEntry? landing;
     for (final id in landOnSiteIds) {
-      landing = entries.where((entry) => entry.id == id).firstOrNull;
+      landing = entriesWithHiker.where((entry) => entry.id == id).firstOrNull;
       if (landing != null) break;
     }
     // 源分区定版（2026-12-01）：可切换的影视站为 0、或只有当前
     // 在用这一个时不弹列表——只做一次当前站回落校正（刚导入唯一
     // 新站时它在这里成为当前站）就返回，点按不弹空列表。
-    if (!shouldOpenZoneSourcePicker(entries.length)) {
+    if (!shouldOpenZoneSourcePicker(entriesWithHiker.length)) {
       await _fallBackFilmSiteIfHidden();
       return;
     }
     final picked = await showSiteGridDialog(
       context: context,
-      sites: entries,
+      sites: entriesWithHiker,
       selectedId: _filmSiteId,
       builtinEmptyHint: loadFailureHint,
       initialZone:
@@ -560,6 +568,9 @@ class _HomePageState extends ConsumerState<HomePage> {
           SiteGridZone.builtin,
       focusSiteId: landing?.id,
       enablePluginZone: true,
+      enableHikerInPluginZone: true,
+      onUninstallHiker: (entry) => uninstallHikerSite(entry.id),
+      onShareHiker: (entry) => hikerShareCodeForSite(entry.id),
       onDeleteSite: deleteSiteGridEntry,
       onImport: _importSitesThenReopenFilmList,
       // 站点透视（C1）：片库 / 影视 / 短剧选站弹窗启用站内封面。
@@ -567,6 +578,11 @@ class _HomePageState extends ConsumerState<HomePage> {
       thumbFetcher: fetchSiteHomeCover,
     );
     if (!mounted) return;
+    if (isHikerSiteId(picked)) {
+      // 海阔站不是影视区的「当前站」：点开直达运行页，不落选择键。
+      await openHikerSite(context, picked!);
+      return;
+    }
     if (picked == null) {
       // 弹窗里删/藏了当前站：当前站不在可见表里就回落到首站，别留野 id。
       await _fallBackFilmSiteIfHidden();

@@ -56,6 +56,9 @@ dependencies:
   flutter_cache_manager: ^3.4.2
   flutter_riverpod: ^3.4.3
   archive: ^4.3.0
+  # 海阔规则运行时取页解码（GBK 等编码）：纯 Dart 小包，2026-12-05
+  # 随海阔移植一期加入（方案点名，与火蚁同钉 ^1.7.1）。
+  enough_convert: ^1.7.1
   html: 0.15.6
   xml: ^7.0.1
   flutter_lucide: 1.59.0
