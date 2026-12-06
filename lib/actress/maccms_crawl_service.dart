@@ -312,7 +312,9 @@ class MaccmsCrawlRunner implements PausableCrawlRunner {
         );
       }
       await _stageLists(cats);
+      await _mergeMidRun(cats);
       await _stageDetails();
+      await _mergeMidRun(cats);
       if (_fetchedPages == 0 && !_cancelled && !await _storeHasRecords()) {
         return ImportJobOutcome(
           ok: false,
@@ -527,15 +529,49 @@ class MaccmsCrawlRunner implements PausableCrawlRunner {
       await store.append('site_detail.jsonl', detail.toJson());
       final eps = detail.lines.fold(0, (a, l) => a + l.episodes.length);
       _log('[详情] 《${detail.item.name}》 ✓ ${detail.lines.length} 条线路 $eps 集');
+      // 磁力逐条打进日志（2026-12-05 用户令：日志显示磁力
+      // 就可以了）——线路里带 magnet: 的集一条一行，用户在
+      // 爬取日志里直接能看见、能复制。
+      for (final line in detail.lines) {
+        for (final ep in line.episodes) {
+          final url = ep.url.trim();
+          if (url.toLowerCase().startsWith('magnet:')) {
+            _log('[磁力] 《${detail.item.name}》 $url');
+          }
+        }
+      }
       _pageDone(ok: true);
     });
+  }
+
+  /// 阶段边界的增量并入（2026-12-05 用户令：爬到数据自动
+  /// 实时后台保存）：列表阶段、详情阶段各并一笔进累积库
+  /// .db（中途笔不重导 .sql，收尾那笔照旧全导），爬着就
+  /// 能在库里看到。并入失败只记日志、不杀爬取——收尾会再
+  /// 并一次（并入按同步规则幂等）。已取消时不在这里并
+  /// （收尾笔统一处理）。
+  Future<void> _mergeMidRun(List<MaccmsCategory> cats) async {
+    if (_cancelled) return;
+    // 本轮一页都没取到时不许抢先建库（与 whos 跑批器同口
+    // 径）：零取回有专门的中文失败口径，空库文件不许先落盘。
+    if (_fetchedPages == 0) return;
+    try {
+      final merged = await _buildAndMerge(cats, exportSql: false);
+      _log(
+        '已实时写入库：${entry.name} 在库里现有作品 ${merged.videos} 部'
+        '（现在就能看）',
+      );
+    } catch (e) {
+      _log('这次实时写入没成（不影响继续爬，收尾会再并一次）：$e');
+    }
   }
 
   // ---------- 阶段：并入分区 ----------
 
   Future<({int videos, int urls})> _buildAndMerge(
-    List<MaccmsCategory> cats,
-  ) async {
+    List<MaccmsCategory> cats, {
+    bool exportSql = true,
+  }) async {
     final stagingPath = '$saveDir/$crawlLibraryStagingName';
     final targetPath = '$saveDir/$whosLibraryBaseName.db';
     final staging = File(stagingPath);
@@ -720,7 +756,11 @@ class MaccmsCrawlRunner implements PausableCrawlRunner {
         urls: (counts.first['u'] as num).toInt(),
       );
       await db.close();
-      await finalizeCrawlLibraryFile(saveDir: saveDir, dbOpener: dbOpener);
+      await finalizeCrawlLibraryFile(
+        saveDir: saveDir,
+        dbOpener: dbOpener,
+        exportSql: exportSql,
+      );
       _log('已并入累积库：$targetPath（站点分区：${entry.name}）');
       return result;
     } catch (e) {
@@ -784,6 +824,10 @@ Future<bool> startSiteCrawlJob({
     return await service.start(
       sourceName: whosCrawlJobName,
       runner: runner.run,
+      // 前台服务文案随承载方走：爬取不顶导入的名义。
+      foregroundStartText: '正在爬取：$whosCrawlJobName',
+      foregroundDoneText: '爬取完成',
+      foregroundFailText: '爬取失败',
     );
   } finally {
     WhosCrawlPauseControl.detach(runner);

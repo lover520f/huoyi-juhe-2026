@@ -1,6 +1,6 @@
 // 数据库导入进度窗（2026-12-03 按用户给的设计图做的 XP 版）：
 //
-// 标题栏「正在导入数据库」＋文件名行（文件夹图标）＋「文件 → 地球」
+// 标题栏「正在导入数据库」＋文件名行（文件夹图标）＋「文件 → 硬盘」
 // 的搬运示意＋凹面板里的三段文案（正在导入 / 已处理 N 条语句 /
 // 估计剩余时间）＋分段绿进度条＋银色「取消」。
 //
@@ -16,7 +16,7 @@
 //    而且点了取消立刻把面板文案换成「正在取消…」，按钮变灰，用户
 //    一按就有反馈。
 // ② 搬运示意原来是一张静态自绘图，现在真做动画：一个小文件（带
-//    折角的白页）沿虚线从左往右飞进地球，飞到尾巴淡出、地球亮一下，
+//    折角的白页）沿虚线从左往右飞进硬盘，飞到尾巴淡出、硬盘指示灯亮一下，
 //    循环播放；进度停止更新时动画也不会说谎（只有 running 才跑）。
 
 import 'dart:async';
@@ -85,7 +85,7 @@ class _XpImportProgressDialogState extends State<XpImportProgressDialog>
   /// 已经排上「任务终局后自动关窗」：只排一次，避免重复 pop。
   bool _popScheduled = false;
 
-  /// 「文件 → 地球」搬运示意的循环动画（0→1 一个文件飞一趟）。
+  /// 「文件 → 硬盘」搬运示意的循环动画（0→1 一个文件飞一趟）。
   late final AnimationController _transfer;
 
   @override
@@ -209,7 +209,7 @@ class _XpImportProgressDialogState extends State<XpImportProgressDialog>
                       ],
                     ),
                     const SizedBox(height: 10),
-                    // 搬运示意：文件夹 →(虚点)→ 地球，小文件沿虚线
+                    // 搬运示意：文件夹 →(虚点)→ 硬盘，小文件沿虚线
                     // 从左往右飞过去（用户要的那个动画）。
                     SizedBox(
                       key: const ValueKey('xp-import-transfer'),
@@ -284,11 +284,11 @@ class _XpImportProgressDialogState extends State<XpImportProgressDialog>
   }
 }
 
-/// 「文件夹 → 地球」的搬运示意（纯自绘，跟设计图同构：左边文件夹、
-/// 中间一排虚线箭头、右边地球）＋一个沿虚线飞过去的小文件。
+/// 「文件夹 → 硬盘」的搬运示意（纯自绘：左边文件夹、
+/// 中间一排虚线箭头、右边电脑硬盘）＋一个沿虚线飞过去的小文件。
 ///
-/// [progress] 为 0→1 的一趟：0 刚从文件夹出来、1 落进地球。末段
-/// 淡出并缩小，地球在接住那一刻亮一圈，接着下一趟。
+/// [progress] 为 0→1 的一趟：0 刚从文件夹出来、1 落进硬盘。末段
+/// 淡出并缩小，硬盘在接住那一刻指示灯亮绿，接着下一趟。
 class _TransferPainter extends CustomPainter {
   _TransferPainter({required this.progress});
 
@@ -312,37 +312,14 @@ class _TransferPainter extends CustomPainter {
     canvas.drawRect(Rect.fromLTWH(leftCx - 17, cy - 16, 15, 5), folder);
     canvas.drawRect(Rect.fromLTWH(leftCx - 17, cy - 16, 15, 5), folderEdge);
 
-    // 地球
+    // 落点：电脑硬盘（2026-12-05 用户令：右边那个圆圈换成
+    // 电脑硬盘图标）。文件落盘那一刻硬盘指示灯亮绿。
     final hx = rightCx;
-    final globe = Paint()
-      ..color = const Color(0xFF3C8DFF)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4;
     final arrived = progress > 0.86;
-    canvas.drawCircle(
-      Offset(hx, cy),
-      16,
-      Paint()
-        ..color = arrived ? const Color(0xFFB9DCFF) : const Color(0xFFD8ECFF),
-    );
-    canvas.drawCircle(Offset(hx, cy), 16, globe);
-    canvas.drawLine(
-      Offset(hx - 16, cy),
-      Offset(hx + 16, cy),
-      Paint()
-        ..color = const Color(0xFF3C8DFF)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1,
-    );
-    canvas.drawArc(
-      Rect.fromCircle(center: Offset(hx, cy), radius: 8),
-      0,
-      6.283185307179586,
-      false,
-      Paint()
-        ..color = const Color(0xFF3C8DFF)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1,
+    paintXpHardDiskIcon(
+      canvas,
+      Rect.fromCenter(center: Offset(hx, cy), width: 40, height: 34),
+      active: arrived,
     );
 
     // 中间虚线
@@ -367,7 +344,7 @@ class _TransferPainter extends CustomPainter {
         ..strokeWidth = 1.4,
     );
 
-    // 飞过去的文件：沿虚线走，末段淡出、略缩，落地时地球已亮。
+    // 飞过去的文件：沿虚线走，末段淡出、略缩，落地时硬盘灯已亮。
     final flight = progress.clamp(0.0, 1.0);
     final x = from + (to - from - 6) * flight;
     // 起落各留一小段淡入淡出，避免突然冒出来/突然消失。

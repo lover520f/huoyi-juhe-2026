@@ -294,9 +294,17 @@ class ImportJobService {
 
   /// 发起一次任务。已在跑时直接拒绝（返回 false），状态机
   /// 不动——防重复导入口径。
+  ///
+  /// 前台服务文案随承载方走（2026-12-05 件4）：缺省是数据
+  /// 库导入的（「正在导入数据库：…」起、「数据库导入完成/
+  /// 失败」收）；爬取任务传自己的（「正在爬取：…」起、
+  /// 「爬取完成/失败」收），不许顶着导入的名义跑爬取。
   Future<bool> start({
     required String sourceName,
     required ImportJobRunner runner,
+    String? foregroundStartText,
+    String? foregroundDoneText,
+    String? foregroundFailText,
   }) async {
     if (isRunning) return false;
     // 批量导入里按过取消：后续文件不再起跑（isCancelled 一开始
@@ -315,7 +323,9 @@ class ImportJobService {
       sourceName: sourceName,
     );
     await _writeMarker(sourceName);
-    unawaited(_foreground.start('正在导入数据库：$sourceName'));
+    unawaited(
+      _foreground.start(foregroundStartText ?? '正在导入数据库：$sourceName'),
+    );
     // 前台服务起没起来异步确认（回执＋轮询服务自报）：结果
     // 存 foregroundConfirmed 并写 AppLog，全程 fail-soft、
     // 不挡导入（见 _confirmForeground）。
@@ -370,7 +380,9 @@ class ImportJobService {
       unawaited(
         _foreground.stop(
           success: outcome.ok,
-          text: outcome.ok ? '数据库导入完成' : '数据库导入失败',
+          text: outcome.ok
+              ? (foregroundDoneText ?? '数据库导入完成')
+              : (foregroundFailText ?? '数据库导入失败'),
         ),
       );
     } catch (e, stack) {
@@ -387,7 +399,12 @@ class ImportJobService {
       );
       state.value = terminal;
       await _persistLastResult(terminal);
-      unawaited(_foreground.stop(success: false, text: '数据库导入失败'));
+      unawaited(
+        _foreground.stop(
+          success: false,
+          text: foregroundFailText ?? '数据库导入失败',
+        ),
+      );
     }
     return true;
   }

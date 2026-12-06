@@ -648,3 +648,96 @@ class XpGlobeIconPainter extends CustomPainter {
   @override
   bool shouldRepaint(XpGlobeIconPainter old) => false;
 }
+
+/// 电脑硬盘图标（自绘矢量：横置圆角机身＋盘片圆＋磁头臂＋
+/// 指示灯），飞文件的落点用——2026-12-05 用户令：导入窗右
+/// 边那个圆圈（地球/◎）换成电脑硬盘。画进 [rect]（按宽高
+/// 自适应，机身横置 4:3 近似）。[active] 为真时指示灯亮绿
+/// （文件落盘那一刻），平时灰。
+void paintXpHardDiskIcon(
+  Canvas canvas,
+  Rect rect, {
+  bool active = false,
+  double alpha = 1,
+}) {
+  if (rect.width <= 4 || rect.height <= 4 || alpha <= 0) return;
+  final w = rect.width;
+  final h = rect.height;
+  Color c(Color color) => color.withValues(alpha: alpha.clamp(0, 1));
+  // 机身：银灰圆角盒＋深灰描边
+  final body = RRect.fromRectAndRadius(
+    Rect.fromLTWH(
+      rect.left + w * 0.04,
+      rect.top + h * 0.16,
+      w * 0.92,
+      h * 0.68,
+    ),
+    Radius.circular(w * 0.08),
+  );
+  canvas.drawRRect(body, Paint()..color = c(const Color(0xFFD8DCE2)));
+  canvas.drawRRect(
+    body,
+    Paint()
+      ..color = c(const Color(0xFF5A6270))
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.3,
+  );
+  // 盘片：左中一只圆（盘面＋轴心）
+  final platterCenter = Offset(rect.left + w * 0.34, rect.top + h * 0.50);
+  final platterRadius = h * 0.24;
+  canvas.drawCircle(
+    platterCenter,
+    platterRadius,
+    Paint()..color = c(const Color(0xFF9FB2C8)),
+  );
+  canvas.drawCircle(
+    platterCenter,
+    platterRadius,
+    Paint()
+      ..color = c(const Color(0xFF5A6270))
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1,
+  );
+  canvas.drawCircle(
+    platterCenter,
+    platterRadius * 0.30,
+    Paint()..color = c(const Color(0xFF5A6270)),
+  );
+  // 磁头臂：从右下支点斜指盘面
+  final arm = Paint()
+    ..color = c(const Color(0xFF5A6270))
+    ..strokeWidth = 1.6
+    ..strokeCap = StrokeCap.round;
+  canvas.drawLine(
+    Offset(rect.left + w * 0.86, rect.top + h * 0.76),
+    Offset(platterCenter.dx + platterRadius * 0.45, platterCenter.dy),
+    arm,
+  );
+  canvas.drawCircle(
+    Offset(rect.left + w * 0.86, rect.top + h * 0.76),
+    1.8,
+    Paint()..color = c(const Color(0xFF5A6270)),
+  );
+  // 指示灯：右上小点，落盘时亮绿
+  canvas.drawCircle(
+    Offset(rect.left + w * 0.86, rect.top + h * 0.30),
+    2.2,
+    Paint()
+      ..color = c(active ? const Color(0xFF35C759) : const Color(0xFF8A94A6)),
+  );
+}
+
+/// 电脑硬盘图标画笔（静态落点用）。
+class XpHardDiskIconPainter extends CustomPainter {
+  const XpHardDiskIconPainter({this.active = false});
+
+  final bool active;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    paintXpHardDiskIcon(canvas, Offset.zero & size, active: active);
+  }
+
+  @override
+  bool shouldRepaint(XpHardDiskIconPainter old) => old.active != active;
+}

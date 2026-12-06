@@ -232,7 +232,14 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
     setState(() {});
     // 导入一开跑就把进度窗弹出来（XP 皮，按用户给的设计图）：用户
     // 不用再往下翻页找那根进度条，进度/已处理条数/剩余时间全在窗上。
-    if (_job.running && !_importDialogOpen) _showImportDialog();
+    // 例外（2026-12-05 用户令）：爬取任务与导入共用同一台任务机，
+    // 但爬取有自己的窗口（日志＋进度都在那边）——爬取开跑绝不许
+    // 在这儿再弹一个「正在导入数据库」窗压在爬取窗上头。
+    if (_job.running &&
+        !_importDialogOpen &&
+        _job.sourceName != whosCrawlJobName) {
+      _showImportDialog();
+    }
     // 任务刚成功收尾：刷新本页库状态（作品数/激活态）。
     if (_job.phase == ImportJobPhase.succeeded && wasRunning) {
       _refresh();
@@ -311,6 +318,11 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
 
   Future<void> _refreshMounts() async {
     try {
+      // 默认文件夹自动挂载（2026-12-05 用户令）：MYTV/db 里
+      // 新放进来的 .db 进页即自动登记（用户亲手卸下且文件没
+      // 换过的，自动挂载不捞回来，见 MountedLibraryStore 的
+      // 跳过记录）。自动挂载失败不挡挂载区显示。
+      await autoMountDefaultFolderDbs(store: _mountStore);
       final entries = await _mountStore.load();
       if (!mounted) return;
       setState(() => _mountEntries = entries);
@@ -1012,7 +1024,9 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
         title: const Text('数据库管理', style: TextStyle(fontSize: 17)),
       ),
       body: SafeArea(
-        child: ListView(
+        child: Stack(
+          children: [
+            ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
           children: [
             _importSection(),
@@ -1097,6 +1111,19 @@ class _ActressDbManagePageState extends State<ActressDbManagePage> {
             _magnetMergedStatus(),
             const SizedBox(height: 12),
             _mountSection(),
+          ],
+            ),
+            // 爬取最小化小条（2026-12-05 件5）：主页壳里也挂
+            // 着同一条，但爬取窗是从本页开的、最小化后人落
+            // 回本页——壳里那条被本页路由盖住看不见，等于没
+            // 小化。本页正文再挂一条同款：路由不透明，两处
+            // 永不同时可见；未最小化时它自收零尺寸。
+            const Positioned(
+              left: 16,
+              right: 16,
+              bottom: 12,
+              child: WhosCrawlStrip(),
+            ),
           ],
         ),
       ),

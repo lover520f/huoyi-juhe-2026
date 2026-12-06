@@ -12,6 +12,7 @@ import '../actress/whos_crawl.dart';
 import '../actress/whos_crawl_service.dart';
 import '../actress/whos_json_index.dart';
 import '../services/public_folder.dart';
+import 'xp/xp_window_kit.dart';
 
 /// whos 一键爬取的 XP 窗口（2026-12-03 用户定版）：点入口
 /// 直接弹这个窗口，不另做设置页。未爬时是设置形态：设置区
@@ -151,9 +152,15 @@ class _XpCopyAnimationState extends State<_XpCopyAnimation>
           final t = _controller.value;
           return Stack(
             children: [
+              // 落点：电脑硬盘（2026-12-05 用户令，与导入窗
+              // 同口径：右边那个圆圈换成电脑硬盘图标）。
               const Align(
                 alignment: Alignment.centerRight,
-                child: Icon(Icons.public, size: 24, color: Color(0xFF0058E6)),
+                child: SizedBox(
+                  width: 30,
+                  height: 26,
+                  child: CustomPaint(painter: XpHardDiskIconPainter()),
+                ),
               ),
               Align(
                 alignment: Alignment(-1 + 1.85 * t, 0),
@@ -612,11 +619,15 @@ class _WhosCrawlDialogState extends State<WhosCrawlDialog> {
 
   /// 关窗（标题栏 ✕ 的唯一动作）：本任务的终局结果先销账
   /// 再关，免得下次打开还摆着上一轮结果；爬取中关窗任务
-  /// 照跑（销账对运行态本就空转），小条可重开。旧文字
+  /// 照跑，并落最小化小条（进度还看得见、点条就回窗口）——
+  /// 改前运行中关窗没置最小化、小条不出，注释说的「小条可
+  /// 重开」其实无条可点（2026-12-05 件5 补实）。旧文字
   /// 「关闭」钮调的就是这一套，已删（同上）。
   void _closeWindow(BuildContext context) {
     final state = ImportJobService.instance.state.value;
-    if (_isWhosJob(state) &&
+    if (_isWhosJob(state) && state.running) {
+      WhosCrawlFace.minimized.value = true;
+    } else if (_isWhosJob(state) &&
         (state.phase == ImportJobPhase.succeeded ||
             state.phase == ImportJobPhase.failed)) {
       ImportJobService.instance.dismissResult();

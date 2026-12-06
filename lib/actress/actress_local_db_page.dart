@@ -10,7 +10,6 @@ import 'actress_adapter_neon.dart';
 import 'actress_adapter_repository.dart';
 import 'actress_adapter_store.dart';
 import 'actress_db_manage_page.dart';
-import 'actress_db_source.dart';
 import 'actress_mytv_bind.dart';
 import 'actress_storage_access.dart';
 import 'mounted_library.dart';
@@ -19,12 +18,15 @@ import 'mounted_library_page.dart';
 /// 本地数据库页（2026-12-03 用户令）：排行版旁边那颗入口打开的
 /// 就是本页——把「本机上的库」一次讲清楚：
 ///
-/// 1. 女优主库：当前生效的那份（导入激活的或外置挂的），显文件名、
-///    大小、路径来源，点「数据库管理」进统一管理页（导入/激活/
-///    删除都在那边，本页不写库一个字节）。
+/// 1. 女优主库：当前生效的那份归演员库顶栏 ⚙ 设置齿轮的管理
+///    弹层管（第一行就是「数据库管理」），本页不再重复摆入口
+///    （2026-12-05 用户令删 ⋮ 菜单的「数据库管理」行：与设置
+///    重复）。本页不写库一个字节。
 /// 2. 挂载库：另挂的 .db 全部列在这儿（名字、大小、挂载时间、
 ///    盘上路径），点开走 [MountedLibraryPage] 按分类浏览能播；
-///    可取消挂载，也可就地「添加挂载库（选 .db 文件）」。
+///    可取消挂载，也可就地「添加挂载库（选 .db 文件）」；
+///    MYTV/db 默认文件夹里的 .db 进页自动挂载（2026-12-05
+///    用户令，见 [autoMountDefaultFolderDbs]）。
 ///
 /// 口径与数据库管理页的挂载区一字不差：挂载 = 只登记路径直读，
 /// 不搬数据；与女优库严格分开，不进女优名单与搜索。
@@ -33,7 +35,7 @@ import 'mounted_library_page.dart';
 /// 本页多一个内嵌形态（[embedded]）：演员库主页把它当第四个
 /// 页签直接嵌进本页（IndexedStack），点入口只切下方列表、
 /// 不推新页。内嵌时没有 AppBar，原挂在 AppBar 上的 ⋮ 菜单
-/// （添加/管理/取消挂载/切换库）挪进内容区顶部细条，一件
+/// （添加/取消挂载/切换库）挪进内容区顶部细条，一件
 /// 不丢；独立形态（Scaffold＋AppBar）原样保留。
 class ActressLocalDbPage extends StatefulWidget {
   const ActressLocalDbPage({
@@ -42,8 +44,6 @@ class ActressLocalDbPage extends StatefulWidget {
     required this.store,
     this.mountStore,
     this.mountFilePicker,
-    this.effectivePath,
-    this.mainLibrarySize,
     this.openManagePage,
     this.embedded = false,
   });
@@ -62,12 +62,6 @@ class ActressLocalDbPage extends StatefulWidget {
   /// 选 .db 文件（测试注入；默认真 SAF 选文件 + 流式拷贝）。
   final Future<String?> Function()? mountFilePicker;
 
-  /// 女优主库生效路径（测试注入；默认走 [ActressDbSource]）。
-  final Future<String> Function()? effectivePath;
-
-  /// 主库大小（测试注入；默认读盘）。
-  final Future<int?> Function(String path)? mainLibrarySize;
-
   /// 进数据库管理页（测试注入；默认真页）。
   final Widget Function()? openManagePage;
 
@@ -82,8 +76,6 @@ class _ActressLocalDbPageState extends State<ActressLocalDbPage> {
   var _entries = const <MountedLibraryEntry>[];
   var _loading = true;
   var _busy = false;
-  String _mainPath = '';
-  int? _mainSize;
 
   /// 多库时当前看的是哪一个（只存路径；默认第一个）。
   String? _selectedPath;
@@ -95,51 +87,24 @@ class _ActressLocalDbPageState extends State<ActressLocalDbPage> {
   }
 
   Future<void> _refresh() async {
+    // 进页先自动挂载默认文件夹（MYTV/db）里还没登记的 .db
+    // （2026-12-05 用户令：放进默认文件夹即自动挂载，不用再
+    // 手点一键处理/选文件）。自动挂载失败不挡本页（按现有
+    // 登记显示）。
+    try {
+      await autoMountDefaultFolderDbs(store: _mountStore);
+    } catch (_) {}
     var entries = const <MountedLibraryEntry>[];
     try {
       entries = await _mountStore.load();
     } catch (_) {
       // 登记读不到按没有挂载处理，不挡本页。
     }
-    var mainPath = '';
-    int? mainSize;
-    try {
-      mainPath = await (widget.effectivePath?.call() ??
-          ActressDbSource.instance.effectiveDbPath());
-    } catch (_) {
-      mainPath = '';
-    }
-    if (mainPath.isNotEmpty) {
-      try {
-        mainSize = await (widget.mainLibrarySize?.call(mainPath) ??
-            _defaultSize(mainPath));
-      } catch (_) {
-        mainSize = null;
-      }
-    }
     if (!mounted) return;
     setState(() {
       _entries = entries;
-      _mainPath = mainPath;
-      _mainSize = mainSize;
       _loading = false;
     });
-  }
-
-  static Future<int?> _defaultSize(String dbPath) async {
-    try {
-      final file = File(dbPath);
-      if (!await file.exists()) return null;
-      return await file.length();
-    } catch (_) {
-      return null;
-    }
-  }
-
-  String _sizeText(int? bytes) {
-    if (bytes == null || bytes <= 0) return '';
-    final mb = bytes / (1024 * 1024);
-    return '${mb.toStringAsFixed(mb >= 100 ? 0 : 1)} MB';
   }
 
   Future<String?> _pickDbFile() async {
@@ -304,8 +269,9 @@ class _ActressLocalDbPageState extends State<ActressLocalDbPage> {
     );
   }
 
-  /// 右上角菜单：添加 / 管理 / 取消挂载 / 切换库，都收在这
-  /// 一颗里，页面上不出标题、不出库名。
+  /// 右上角菜单：添加 / 取消挂载 / 切换库，都收在这一颗里，
+  /// 页面上不出标题、不出库名。（「数据库管理」行已按
+  /// 2026-12-05 用户令删除：与顶栏 ⚙ 设置重复。）
   Widget _menuButton() {
     return PopupMenuButton<String>(
       key: const ValueKey('local-db-menu'),
@@ -315,8 +281,6 @@ class _ActressLocalDbPageState extends State<ActressLocalDbPage> {
       onSelected: (value) {
         if (value == 'add') {
           unawaited(_addMount());
-        } else if (value == 'manage') {
-          unawaited(_openManage());
         } else if (value == 'unmount') {
           final active = _activeEntry;
           if (active != null) unawaited(_unmount(active));
@@ -329,28 +293,12 @@ class _ActressLocalDbPageState extends State<ActressLocalDbPage> {
           value: 'add',
           child: Text('添加挂载库（选 .db 文件）'),
         ),
-        PopupMenuItem<String>(
-          value: 'manage',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('数据库管理（导入 / 激活 / 删除）'),
-              if (_mainPath.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    '女优主库：${path.basename(_mainPath)}'
-                    '${_sizeText(_mainSize).isEmpty ? '' : '（${_sizeText(_mainSize)}）'}',
-                    style: const TextStyle(
-                      color: Neon.textDim,
-                      fontSize: 11,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
+        // 「数据库管理」行已删（2026-12-05 用户令：与设置重
+        // 复不要重复）——本页恒内嵌在演员库主页里，同屏顶栏
+        // ⚙ 设置齿轮的管理弹层第一行就是「数据库管理」，同
+        // 一个管理页、同一个落点，这边再摆一行是重复。管理
+        // 页仍可从 ⚙ 齿轮进；本页空态的「数据库管理」按钮是
+        // 空态引导、不在 ⋮ 菜单内，保留。
         if (_entries.isNotEmpty)
           const PopupMenuItem<String>(
             value: 'unmount',

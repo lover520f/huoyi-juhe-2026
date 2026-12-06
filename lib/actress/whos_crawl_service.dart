@@ -464,18 +464,33 @@ class WhosCrawlRunner implements PausableCrawlRunner {
       _report();
       if (settings.mode == WhosCrawlMode.actress) {
         await _stageActressPages(singleActress: true);
+        await _mergeMidRun();
       } else {
-        if (_wantsVideos) await _stageVideos();
-        if (_wantsRanking) await _stageRanking();
-        if (_wantsFrames) await _stageFrames();
-        if (_wantsTopics) await _stageTopics();
+        if (_wantsVideos) {
+          await _stageVideos();
+          await _mergeMidRun();
+        }
+        if (_wantsRanking) {
+          await _stageRanking();
+          await _mergeMidRun();
+        }
+        if (_wantsFrames) {
+          await _stageFrames();
+          await _mergeMidRun();
+        }
+        if (_wantsTopics) {
+          await _stageTopics();
+          await _mergeMidRun();
+        }
         if (settings.mode == WhosCrawlMode.full) {
           // 演员线：索引第一页取不到整轮放弃（规格 5.4），
           // 演员页跟着跳过，不拿兜底页数硬爬。
           if (await _stageActressIndex()) {
             await _stageActressPages(singleActress: false);
+            await _mergeMidRun();
           }
           await _stageDetails();
+          await _mergeMidRun();
         }
       }
       // 一页都没取到才算翻墙线失败——但断点账里已有记录
@@ -1155,6 +1170,30 @@ class WhosCrawlRunner implements PausableCrawlRunner {
     });
   }
 
+  /// 阶段边界的增量并入（2026-12-05 用户令：爬到数据自动
+  /// 实时后台保存）：一个阶段爬完就把已暂存的记录并进累积
+  /// 库 .db（中途笔不重导 .sql，收尾那笔照旧全导），用户
+  /// 中途去演员库就能看到这一阶段的成果。并入失败只记日
+  /// 志、不杀爬取——收尾会再并一次（并入按同步规则幂等，
+  /// 重并无副作用）。已取消时不在这里并（收尾笔统一处理）。
+  Future<void> _mergeMidRun() async {
+    if (_cancelled) return;
+    // 本轮一页都没取到时不许抢先建库：零取回有专门的中文
+    // 失败口径（翻墙线提示），且「不建库」是断点账的既有约
+    // 定——空库文件先落了盘会把这两件都破坏。断点账里有旧
+    // 记录时收尾并入自会处理，中途笔只管本轮新取到的数据。
+    if (_fetchedPages == 0) return;
+    try {
+      final merged = await _buildAndMerge(exportSql: false);
+      _log(
+        '已实时写入库：库里现有作品 ${merged.videos} 部、'
+        '演员 ${merged.actresses} 位（现在去演员库就能看到）',
+      );
+    } catch (e) {
+      _log('这次实时写入没成（不影响继续爬，收尾会再并一次）：$e');
+    }
+  }
+
   // ---------- 阶段 8：并入累积库 ----------
 
   // 注：主表不带 WITHOUT ROWID——现行 .sql 导出器按 rowid
@@ -1165,7 +1204,9 @@ class WhosCrawlRunner implements PausableCrawlRunner {
   String _cateIdFor(String actressName) =>
       'whos_${md5.convert(utf8.encode(actressName)).toString().substring(0, 24)}';
 
-  Future<({int videos, int actresses, int links})> _buildAndMerge() async {
+  Future<({int videos, int actresses, int links})> _buildAndMerge({
+    bool exportSql = true,
+  }) async {
     final stagingPath = '$saveDir/.whos_library_building.db';
     final targetPath = '$saveDir/$whosLibraryBaseName.db';
     final staging = File(stagingPath);
@@ -1496,7 +1537,11 @@ class WhosCrawlRunner implements PausableCrawlRunner {
       );
       await db.close();
 
-      await finalizeCrawlLibraryFile(saveDir: saveDir, dbOpener: dbOpener);
+      await finalizeCrawlLibraryFile(
+        saveDir: saveDir,
+        dbOpener: dbOpener,
+        exportSql: exportSql,
+      );
       _log('已并入累积库：$targetPath（本轮处理作品 $mergedVideos 部）');
       return result;
     } catch (e) {
@@ -1517,9 +1562,14 @@ const crawlLibraryStagingName = '.whos_library_building.db';
 /// 中途被杀也至少留一份完整的），再把 .sql 按同库重导同
 /// 一个文件（先写 .tmp 再换名）。导出器是通用导表，库里
 /// 全部表（女优库主表/whos 扩展表/站点分区表）都进 .sql。
+///
+/// [exportSql] 关掉时只落 .db、不重导 .sql：爬取中途的增
+/// 量并入笔用（2026-12-05 实时入庫令）——.sql 是整库重导、
+/// 中途反复导纯属白耗，收尾那一笔照旧导全。
 Future<void> finalizeCrawlLibraryFile({
   required String saveDir,
   required WhosDbOpener dbOpener,
+  bool exportSql = true,
 }) async {
   final stagingPath = '$saveDir/$crawlLibraryStagingName';
   final targetPath = '$saveDir/$whosLibraryBaseName.db';
@@ -1531,6 +1581,7 @@ Future<void> finalizeCrawlLibraryFile({
   await staging.rename(targetPath);
   if (await bak.exists()) await bak.delete();
 
+  if (!exportSql) return;
   final sqlTmp = File('$saveDir/$whosLibraryBaseName.sql.tmp');
   if (await sqlTmp.exists()) await sqlTmp.delete();
   final readDb = await dbOpener(targetPath, readOnly: true);
@@ -1621,6 +1672,10 @@ class WhosCrawlJob {
       return await service.start(
         sourceName: whosCrawlJobName,
         runner: runner.run,
+        // 前台服务文案随承载方走：爬取不顶导入的名义。
+        foregroundStartText: '正在爬取：$whosCrawlJobName',
+        foregroundDoneText: '爬取完成',
+        foregroundFailText: '爬取失败',
       );
     } finally {
       WhosCrawlPauseControl.detach(runner);

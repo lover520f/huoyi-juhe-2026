@@ -133,6 +133,9 @@ class MountedLibraryStore {
 
   Future<List<MountedLibraryEntry>> mount(String filePath) async {
     final entries = await load();
+    // 手动挂载优先于自动挂载的跳过记录（用户亲手挂的，不许
+    // 自动口径再把它当「卸过的」跳过）。
+    await _clearAutoMountSkip(filePath);
     if (entries.any((e) => e.path == filePath)) return entries;
     final entry = MountedLibraryEntry.fromFile(File(filePath));
     final next = [...entries, entry];
@@ -147,7 +150,78 @@ class MountedLibraryStore {
         if (e.path != filePath) e,
     ];
     if (next.length != entries.length) await _save(next);
+    // 卸下时记一笔指纹（大小＋修改时刻）：这份文件还躺在默
+    // 认文件夹里时，自动挂载别把它原样捞回来；文件被换过
+    // （指纹变了）当新文件，自动挂载照常登记。
+    await _recordAutoMountSkip(filePath);
     return next;
+  }
+
+  // —— 自动挂载跳过记录（与登记名单同目录的小文件） ——
+
+  Future<File> _skipFile() async {
+    final dir = await _directoryResolver();
+    return File(p.join(dir.path, 'mounted_automount_skip.json'));
+  }
+
+  /// path → 指纹（'大小|修改毫秒'）。读不到按空。
+  Future<Map<String, String>> _loadAutoMountSkip() async {
+    try {
+      final file = await _skipFile();
+      if (!await file.exists()) return {};
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map) {
+        return {for (final e in decoded.entries) '${e.key}': '${e.value}'};
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  Future<void> _saveAutoMountSkip(Map<String, String> skip) async {
+    try {
+      final file = await _skipFile();
+      await file.parent.create(recursive: true);
+      await file.writeAsString(jsonEncode(skip));
+    } catch (_) {
+      // 落不下不挡功能：最坏是下次自动挂载把卸过的又捞回。
+    }
+  }
+
+  static String _fingerprintOf(File file) {
+    try {
+      final stat = file.statSync();
+      return '${stat.size}|${stat.modified.millisecondsSinceEpoch}';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> _recordAutoMountSkip(String filePath) async {
+    final fingerprint = _fingerprintOf(File(filePath));
+    if (fingerprint.isEmpty) return;
+    final skip = await _loadAutoMountSkip();
+    if (skip[filePath] == fingerprint) return;
+    skip[filePath] = fingerprint;
+    await _saveAutoMountSkip(skip);
+  }
+
+  Future<void> _clearAutoMountSkip(String filePath) async {
+    final skip = await _loadAutoMountSkip();
+    if (skip.remove(filePath) == null) return;
+    await _saveAutoMountSkip(skip);
+  }
+
+  /// 这份候选该不该被自动挂载跳过：跳过记录在、且文件指纹
+  /// 与记录一致（还是卸下时那份）才跳；指纹变了（文件被换
+  /// 过）清掉记录、照常挂。
+  Future<bool> shouldSkipAutoMount(String filePath) async {
+    final skip = await _loadAutoMountSkip();
+    final recorded = skip[filePath];
+    if (recorded == null) return false;
+    final current = _fingerprintOf(File(filePath));
+    if (current.isNotEmpty && current == recorded) return true;
+    await _clearAutoMountSkip(filePath);
+    return false;
   }
 
   Future<bool> isMounted(String filePath) async {
@@ -260,6 +334,29 @@ Future<MountedScanResult> scanDefaultMountCandidates({
     needsPermission: false,
     dirPath: dir.path,
   );
+}
+
+/// 默认文件夹自动挂载（2026-12-05 用户令）：.db 放进默认
+/// 文件夹（MYTV/db）就自动登记进挂载名单、打开就能看，不
+/// 用再手点「一键处理」或选文件添加。扫到还没登记的逐个
+/// [MountedLibraryStore.mount]（只登记路径直读、不搬数据，
+/// 与手动挂载同一口径）；已登记的跳过；用户亲手卸下且文件
+/// 没换过的（跳过记录）不捞回来；目录扫不到（没授权/没绑
+/// 定）回现有名单、不报错。手动添加路全保留。
+/// 返回登记后的全名单。
+Future<List<MountedLibraryEntry>> autoMountDefaultFolderDbs({
+  required MountedLibraryStore store,
+  ActressMytvBind? bind,
+}) async {
+  final scan = await scanDefaultMountCandidates(bind: bind);
+  var entries = await store.load();
+  for (final candidate in scan.candidates) {
+    if (entries.any((e) => e.path == candidate.filePath)) continue;
+    // 用户亲手卸下过、文件还是那份没换的：不捞回来。
+    if (await store.shouldSkipAutoMount(candidate.filePath)) continue;
+    entries = await store.mount(candidate.filePath);
+  }
+  return entries;
 }
 
 /// 挂载作品的一集（拆自播放链接字段）。

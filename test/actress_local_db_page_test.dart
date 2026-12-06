@@ -6,7 +6,8 @@
 // 旧文件即便不超时也过不了——这就是它一直没判定的根子。
 // 现行口径四例（原四例意图保留）：
 // 1. 空态：没挂载库时出 local-db-empty 引导（文案＋两颗去处钮）。
-// 2. 主库信息：只在 ⋮ 菜单「数据库管理」项的副行里（文件名＋大小）。
+// 2. ⋮ 菜单去重（2026-12-05 件3）：「数据库管理」行已删
+//    （与顶栏 ⚙ 设置重复），添加/取消挂载行都在。
 // 3. 挂载库：多库时切换条列全部库名；菜单「取消挂载当前库」
 //    真的从登记里去掉。
 // 4. 添加挂载库：选 .db 就登记，选别的格式不登记＋中文提示。
@@ -208,19 +209,8 @@ void main() {
     return store;
   }
 
-  /// 在 prepareStore 已建好的 tmp 里再写一个文件（主库文件用）。
-  Future<File> writeFileInTmp(WidgetTester tester, String name) async {
-    final file = File(path.join(tmp.path, name));
-    await tester.runAsync(
-      () => file.writeAsBytes(List<int>.filled(4 * 1024 * 1024, 7)),
-    );
-    return file;
-  }
-
   Widget page({
     required MountedLibraryStore mountStore,
-    required Future<String> Function() effectivePath,
-    Future<int?> Function(String path)? mainLibrarySize,
     Future<String?> Function()? mountFilePicker,
   }) {
     return MaterialApp(
@@ -228,8 +218,6 @@ void main() {
         repository: FixtureRepository(),
         store: localStore,
         mountStore: mountStore,
-        effectivePath: effectivePath,
-        mainLibrarySize: mainLibrarySize,
         mountFilePicker: mountFilePicker,
         openManagePage: () => const SizedBox.shrink(),
       ),
@@ -239,7 +227,7 @@ void main() {
   testWidgets('空态：没挂载库时出引导文案与两颗去处钮', (tester) async {
     final store = await prepareStore(tester);
     await tester.pumpWidget(
-      page(mountStore: store, effectivePath: () async => ''),
+      page(mountStore: store),
     );
     await _until(
       tester,
@@ -254,31 +242,27 @@ void main() {
     expect(find.text('本地数据库'), findsNothing);
   });
 
-  testWidgets('主库信息在菜单副行：文件名与大小', (tester) async {
-    final store = await prepareStore(tester);
-    final main = await writeFileInTmp(tester, '女优库.db');
-    await tester.pumpWidget(
-      page(
-        mountStore: store,
-        effectivePath: () async => main.path,
-        mainLibrarySize: (p) async => 4 * 1024 * 1024,
-      ),
-    );
-    await _until(
-      tester,
-      () => find.byKey(const ValueKey('local-db-empty')).evaluate().isNotEmpty,
-    );
+  testWidgets('⋮ 菜单去重：没有「数据库管理」行，其余行都在', (tester) async {
+    // 2026-12-05 件3：⋮ 菜单原第二行「数据库管理（导入 /
+    // 激活 / 删除）」与演员库顶栏 ⚙ 设置齿轮管理弹层里的
+    // 「数据库管理」是同一个管理页——用户令删这一行。
+    final store = await prepareStore(tester, mountNames: ['一号库.db']);
+    await tester.pumpWidget(page(mountStore: store));
+    await _until(tester, () => find.text('一号库.db').evaluate().isNotEmpty);
 
-    // 主库信息不在页面正文，只在 ⋮ 菜单「数据库管理」项副行。
     await tester.tap(find.byKey(const ValueKey('local-db-menu')));
     await _until(
       tester,
-      () => find.textContaining('女优主库：').evaluate().isNotEmpty,
+      () => find.text('添加挂载库（选 .db 文件）').evaluate().isNotEmpty,
     );
-    expect(
-      find.textContaining('女优主库：女优库.db（4.0 MB）'),
-      findsOneWidget,
-    );
+    await tester.pump(const Duration(milliseconds: 500));
+
+    // 重复行不在了（连它副行的主库信息也不再出现）。
+    expect(find.textContaining('数据库管理'), findsNothing);
+    expect(find.textContaining('女优主库：'), findsNothing);
+    // 挂载专属行一件不丢。
+    expect(find.text('添加挂载库（选 .db 文件）'), findsOneWidget);
+    expect(find.text('取消挂载当前库'), findsOneWidget);
   });
 
   testWidgets('挂载库切换条列全部库名，菜单能取消挂载当前库', (tester) async {
@@ -287,7 +271,7 @@ void main() {
       mountNames: ['一号库.db', '二号库.db'],
     );
     await tester.pumpWidget(
-      page(mountStore: store, effectivePath: () async => ''),
+      page(mountStore: store),
     );
     await _until(tester, () => find.text('二号库.db').evaluate().isNotEmpty);
 
@@ -324,7 +308,6 @@ void main() {
     await tester.pumpWidget(
       page(
         mountStore: store,
-        effectivePath: () async => '',
         mountFilePicker: () async {
           pickCalls++;
           return pickCalls == 1 ? picked.path : '${picked.path}.txt';
