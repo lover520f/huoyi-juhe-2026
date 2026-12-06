@@ -9,7 +9,6 @@ import '../widgets/site_grid_dialog.dart';
 import 'haikuo_clipboard.dart';
 import 'haikuo_codec.dart';
 import 'haikuo_program.dart';
-import 'haikuo_runner_page.dart';
 import 'haikuo_site_client.dart';
 import 'haikuo_store.dart';
 
@@ -23,8 +22,11 @@ import 'haikuo_store.dart';
 /// 原生化二期（用户 2026-12-05 定版零回落）：点开海阔站不再进
 /// 规则自带运行页——它就是影视区的当前站，分类/列表/搜索/详情/
 /// 播放全走壳原生面（客户端由 SourceRegistry 的 `hiker:` 分支
-/// 建，见 haikuo_site_client）。[openHikerSite] 只留作历史入口，
-/// 选站路径已无调用点。
+/// 建，见 haikuo_site_client）。
+///
+/// 原地显示定版（用户 2026-12-06 令）：海阔站不许点站跳页面——
+/// 选站只设为当前站、在影视区当前界面原地出分类与列表。原直达
+/// 运行页的推页入口与运行页本体已整摘除，源码层不留回潮口。
 ///
 /// 本文件集中放：共用仓库实例、条目映射、站名缓存、长按卸载、
 /// 长按分享（编口令）、剪切板口令检测弹窗。
@@ -123,22 +125,6 @@ Future<String?> hikerShareCodeForSite(
   final program = await hikerProgramForSiteId(siteId, store: store);
   if (program == null) return null;
   return HaikuoCodec.buildShareCode(program);
-}
-
-/// 【历史入口，原生化后选站路径已不调用】直达该站运行页
-/// （规则作者排版的 WebView 页）。零回落定版后点开海阔站走
-/// 壳原生面，本函数只留给个别调试入口，任何选站路径不许再
-/// 调它——新增调用点前先看 haikuo_site_client 的原生化面。
-Future<void> openHikerSite(
-  BuildContext context,
-  String siteId, {
-  HaikuoStore? store,
-}) async {
-  final program = await hikerProgramForSiteId(siteId, store: store);
-  if (program == null || !context.mounted) return;
-  await Navigator.of(context).push<void>(
-    MaterialPageRoute<void>(builder: (_) => HaikuoRunnerPage(program: program)),
-  );
 }
 
 /// 剪切板口令检测（火蚁同款口径搬运）：读剪切板 → 识别候选 →
