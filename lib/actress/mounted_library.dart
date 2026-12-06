@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
+import 'actress_foreign_db.dart';
 import 'actress_generic_db.dart';
 import 'missav_categories.dart';
 import 'mounted_open_profile.dart';
@@ -804,6 +805,7 @@ class MountedLibraryItem {
     required this.category,
     required this.rawPlay,
     this.code = '',
+    this.actress = '',
     this.overlay,
   });
 
@@ -820,6 +822,11 @@ class MountedLibraryItem {
   /// db 里番号类栏位的值（没有映射到番号列时为空，详情页
   /// 再从标题提）。
   final String code;
+
+  /// 关联女优名：只有外来适配格式（actress_foreign_db）
+  /// 按自家规则提取后才带得出，通用探结构路恒空。详情
+  /// 页展示时覆盖层演员优先、本字段兜底。
+  final String actress;
 
   final MountedRowOverlay? overlay;
 
@@ -849,8 +856,33 @@ class MountedLibraryItem {
         category: category,
         rawPlay: rawPlay,
         code: code,
+        actress: actress,
         overlay: value,
       );
+}
+
+/// 外来适配作品的线路打包（喂 [splitMountedPlayField] 的
+/// 既有拆集口径）：每条在线地址自成一条线路（集名「正
+/// 片」），全部磁力打包成另一条线路（集名「磁力N」）。
+/// 详情页点磁力集走 115 离线链、点在线集走探活直达，
+/// 与同表字段拆出来的集行为一致。
+String buildForeignRawPlay({
+  required List<String> videoUrls,
+  required List<String> magnetUrls,
+}) {
+  final sources = <String>[];
+  for (final url in videoUrls) {
+    if (url.trim().isNotEmpty) sources.add('正片\$${url.trim()}');
+  }
+  if (magnetUrls.isNotEmpty) {
+    sources.add(
+      [
+        for (var i = 0; i < magnetUrls.length; i++)
+          '磁力${i + 1}\$${magnetUrls[i]}',
+      ].join('#'),
+    );
+  }
+  return sources.join(r'$$$');
 }
 
 /// 挂载库打开结果：成功带 reader，失败带中文原因（不抛错
@@ -889,18 +921,46 @@ class MountedLibraryReader {
     List<({String name, int count})>? cachedCategories,
     int? cachedTotalCount,
     bool fromProfile = false,
+    bool profileForeignChecked = false,
   }) : _relations = relations,
+       _profileForeignChecked = profileForeignChecked,
        _profileStore = profileStore,
        _profilePath = profilePath,
        _profileSizeBytes = profileSizeBytes,
        _profileMtimeMs = profileMtimeMs,
        _cachedCategories = cachedCategories,
        _cachedTotalCount = cachedTotalCount,
-       _fromProfile = fromProfile;
+       _fromProfile = fromProfile,
+       _foreignSource = null;
+
+  /// 外来适配格式的打开路：没有通用映射，分类/计数/分
+  /// 页全部委托 [source]（见 actress_foreign_db.dart）。
+  /// 适配格式不落打开档案（档案存的是通用映射，对适配
+  /// 格式无意义），每次打开按指纹现认。
+  MountedLibraryReader._foreign(this._db, ForeignDbWorksSource source)
+    : _mapping = null,
+      _useRowId = false,
+      _relations = const [],
+      _profileStore = null,
+      _profilePath = null,
+      _profileSizeBytes = 0,
+      _profileMtimeMs = 0,
+      _cachedCategories = null,
+      _cachedTotalCount = null,
+      _fromProfile = false,
+      _profileForeignChecked = false,
+      _foreignSource = source;
 
   final Database _db;
-  final GenericDbTableMapping _mapping;
+
+  /// 通用探结构路的字段映射；外来适配路为 null（那条路
+  /// 的每个入口都先判 [_foreignSource] 委托，不碰映射）。
+  final GenericDbTableMapping? _mapping;
   final bool _useRowId;
+
+  /// 外来适配读取面（非空＝本库是适配格式，见
+  /// [MountedLibraryReader._foreign]）。
+  final ForeignDbWorksSource? _foreignSource;
 
   // —— 打开档案接缝（2026-12-03 持久化批）——
   /// 档案存储（为空 = 本次打开不落档案，测试/探库口径）。
@@ -921,6 +981,12 @@ class MountedLibraryReader {
   final bool _fromProfile;
   bool get profileBacked => _fromProfile;
 
+  /// 本读者落盘的档案是否带外来格式核验标记（打开时已
+  /// 核验/按已核验档案接上才为真，见 [MountedOpenProfile]
+  /// 的 foreignChecked 说明）；回写档案时原样带上，不许
+  /// 把已核验的标记在分类/总数回写时弄丢。
+  final bool _profileForeignChecked;
+
   /// 把当前映射 + 已知分类/总数按打开时文件戳写回档案。
   Future<void> _persistProfile() async {
     final store = _profileStore;
@@ -931,12 +997,13 @@ class MountedLibraryReader {
         path: path,
         sizeBytes: _profileSizeBytes,
         mtimeMs: _profileMtimeMs,
-        mapping: _mapping,
+        mapping: _mapping!,
         relations: _relations,
         useRowId: _useRowId,
         categories: _cachedCategories,
         totalCount: _cachedTotalCount,
         savedAtMs: DateTime.now().millisecondsSinceEpoch,
+        foreignChecked: _profileForeignChecked,
       ),
     );
   }
@@ -971,22 +1038,25 @@ class MountedLibraryReader {
     return '(SELECT ${_quoteIdent(playCol)} FROM '
         '${_quoteIdent(relation.table)} WHERE '
         'CAST(${_quoteIdent(relation.foreignKey)} AS TEXT) = '
-        'CAST(${_quoteIdent(_mapping.table)}.'
+        'CAST(${_quoteIdent(_mapping!.table)}.'
         '${_quoteIdent(relation.primaryKey)} AS TEXT) '
         'ORDER BY ${_quoteIdent(playCol)} LIMIT 1)';
   }
 
-  String get tableName => _mapping.table;
+  String get tableName => _foreignSource?.formatName ?? _mapping!.table;
 
-  String? get _titleColumn => _mapping.columnFor(GenericDbRole.title);
-  String? get _coverColumn => _mapping.columnFor(GenericDbRole.cover);
-  String? get _playColumn => _mapping.columnFor(GenericDbRole.playUrl);
-  String? get _codeColumn => _mapping.columnFor(GenericDbRole.code);
+  /// 本库是不是外来适配格式（页面/测试判读用）。
+  bool get isForeign => _foreignSource != null;
+
+  String? get _titleColumn => _mapping!.columnFor(GenericDbRole.title);
+  String? get _coverColumn => _mapping!.columnFor(GenericDbRole.cover);
+  String? get _playColumn => _mapping!.columnFor(GenericDbRole.playUrl);
+  String? get _codeColumn => _mapping!.columnFor(GenericDbRole.code);
 
   /// 分类列：映射认出的 category 列优先，没有时退到该表其
   /// 余像分类的列（type/class/tags 等 facet 列）第一根。
   String? get _categoryColumn {
-    final mapped = _mapping.columnFor(GenericDbRole.category);
+    final mapped = _mapping!.columnFor(GenericDbRole.category);
     if (mapped != null) return mapped;
     final facets = categoryFacetColumns(_mapping);
     return facets.isEmpty ? null : facets.first;
@@ -1034,25 +1104,69 @@ class MountedLibraryReader {
       await store.clear(filePath);
       return MountedOpenResult.failed('这个文件不是能读的数据库（.db）文件');
     }
-    // 档案接上：戳一致就按档案映射直连，跳过探结构。
+    // 档案接上（第一段）：戳一致且档案已过外来格式指纹
+    // 核验（foreignChecked）→ 按档案映射直连，零结构查
+    // 询、不重探不重数（2026-12-03 持久化批的原口径，
+    // 一字不变）。
     final profile = await store.read(filePath);
-    if (profile != null &&
-        profile.stampMatches(sizeBytes: sizeBytes, mtimeMs: mtimeMs)) {
-      return MountedOpenResult.ok(
-        MountedLibraryReader._(
-          db,
-          profile.mapping,
-          profile.useRowId,
-          relations: profile.relations,
-          profileStore: store,
-          profilePath: filePath,
-          profileSizeBytes: sizeBytes,
-          profileMtimeMs: mtimeMs,
-          cachedCategories: profile.categories,
-          cachedTotalCount: profile.totalCount,
-          fromProfile: true,
+    final stampMatched =
+        profile != null &&
+        profile.stampMatches(sizeBytes: sizeBytes, mtimeMs: mtimeMs);
+    MountedLibraryReader profileReader() => MountedLibraryReader._(
+      db!,
+      profile!.mapping,
+      profile.useRowId,
+      relations: profile.relations,
+      profileStore: store,
+      profilePath: filePath,
+      profileSizeBytes: sizeBytes,
+      profileMtimeMs: mtimeMs,
+      cachedCategories: profile.categories,
+      cachedTotalCount: profile.totalCount,
+      fromProfile: true,
+      profileForeignChecked: true,
+    );
+    if (stampMatched && profile.foreignChecked) {
+      return MountedOpenResult.ok(profileReader());
+    }
+    // 外来适配格式（2026-12-06 合并搬运批，actress_
+    // foreign_db.dart）：指纹核验——自家格式不许被适配
+    // 接管（isOwnLibraryFingerprint 守门、判定与行为完
+    // 全不变），命中注册表的走适配读取面：不走通用探结
+    // 构（通用启发会把这类库认错：播放列认成详情页地
+    // 址、分类列认不出、番号认成数字主键），也不落档案
+    // （档案存的是通用映射，对适配格式无意义，每次打开
+    // 按指纹现认）。核验只在两种时候发生：没有可用档案
+    // （首次打开/戳变了，本来就要探结构），或档案是旧版
+    // 本留下的未核验档案（戳虽对得上，旧通用路可能把
+    // results 类库误认落了档案——只补核这一次，没命中
+    // 就给档案补上核验标记，下次重开回到零查询快路）。
+    // 指纹读失败不挡下面的档案/探结构原流程。
+    ForeignDbFingerprint? fingerprint;
+    try {
+      fingerprint = await ForeignDbFingerprint.read(db);
+    } catch (_) {
+      fingerprint = null;
+    }
+    final fp = fingerprint;
+    if (fp != null && !isOwnLibraryFingerprint(fp)) {
+      final adapter = foreignAdapterFor(fp);
+      if (adapter != null) {
+        return MountedOpenResult.ok(
+          MountedLibraryReader._foreign(db, adapter.open(db, fp)),
+        );
+      }
+    }
+    // 档案接上（第二段）：未核验的旧档案补核通过——补
+    // 上标记后按档案直连（本次多花的只有一轮指纹读）。
+    if (stampMatched) {
+      await store.save(
+        profile.copyWith(
+          foreignChecked: true,
+          savedAtMs: DateTime.now().millisecondsSinceEpoch,
         ),
       );
+      return MountedOpenResult.ok(profileReader());
     }
     try {
       final schema = await probeGenericDbSchema(db);
@@ -1062,7 +1176,8 @@ class MountedLibraryReader {
         await store.clear(filePath);
         return MountedOpenResult.failed(
           '这个数据库里没找到能认的视频列表：要有「标题」和「播放链接」'
-          '两类字段的表才行',
+          '两类字段的表才行'
+          '${fp != null && fp.tableNames.isNotEmpty ? '。这个库里的表有：${fp.tableNames.join('、')}' : ''}',
         );
       }
       var useRowId = works.idColumn == null;
@@ -1084,6 +1199,9 @@ class MountedLibraryReader {
         profilePath: filePath,
         profileSizeBytes: sizeBytes,
         profileMtimeMs: mtimeMs,
+        // 本次打开已过指纹核验（就在上面）：落盘的档案
+        // 带核验标记，下次重开走零查询快路。
+        profileForeignChecked: true,
       );
       // 探成先把基础档案（映射 + 戳）落盘：分类/总数随后由
       // categories()/count() 现算时回写补全。这样即便本次
@@ -1098,7 +1216,7 @@ class MountedLibraryReader {
   }
 
   String get _orderExpr {
-    final id = _mapping.idColumn;
+    final id = _mapping!.idColumn;
     if (id != null) return '${_quoteIdent(id)} ASC';
     if (_useRowId) return 'rowid ASC';
     return _titleColumn != null ? '${_quoteIdent(_titleColumn!)} ASC' : '1';
@@ -1109,6 +1227,14 @@ class MountedLibraryReader {
   /// 档案里的清单（同戳同文件，数过的不会变）；现算的读者
   /// 算完回写档案，下次打开不用再全表数。
   Future<List<({String name, int count})>> categories() async {
+    final foreign = _foreignSource;
+    if (foreign != null) {
+      try {
+        return await foreign.mainCategories();
+      } catch (_) {
+        return const [];
+      }
+    }
     final cached = _cachedCategories;
     if (cached != null) return cached;
     final column = _categoryColumn;
@@ -1120,7 +1246,7 @@ class MountedLibraryReader {
     try {
       final rows = await _db.rawQuery(
         'SELECT COALESCE(${_quoteIdent(column)}, \'\') AS name, '
-        'COUNT(*) AS c FROM ${_quoteIdent(_mapping.table)} '
+        'COUNT(*) AS c FROM ${_quoteIdent(_mapping!.table)} '
         'GROUP BY 1 ORDER BY c DESC LIMIT 300',
       );
       final result = <({String name, int count})>[
@@ -1139,7 +1265,56 @@ class MountedLibraryReader {
     }
   }
 
-  Future<int> count({String? category}) async {
+  /// 二级分类（一级分类下的子分类＋计数）：只有外来适
+  /// 配格式有二级，通用路回空（页面不出第二行分类片）。
+  Future<List<({String name, int count})>> subCategories(
+    String mainCategory,
+  ) async {
+    final foreign = _foreignSource;
+    if (foreign == null) return const [];
+    try {
+      return await foreign.subCategories(mainCategory);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// 女优清单（名字＋作品数，作品数倒序）：只有外来适
+  /// 配格式按自家规则提得出，通用路回空（页面不出女优
+  /// 行）。算不出/超时由页面侧静默（与分类后补同口径）。
+  Future<List<({String name, int count})>> actresses() async {
+    final foreign = _foreignSource;
+    if (foreign == null) return const [];
+    try {
+      return await foreign.actresses();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// 计数：[subCategory]/[actress] 只对外来适配格式有意
+  /// 义，通用路忽略（它的分类只有一级、没有女优维度）；
+  /// 适配格式的 [query] 是番号/标题/女优名三面搜，通用
+  /// 路计数不带关键词（与既有口径一致）。
+  Future<int> count({
+    String? category,
+    String? subCategory,
+    String? actress,
+    String query = '',
+  }) async {
+    final foreign = _foreignSource;
+    if (foreign != null) {
+      try {
+        return await foreign.count(
+          mainCategory: category,
+          subCategory: subCategory,
+          actress: actress,
+          query: query,
+        );
+      } catch (_) {
+        return 0;
+      }
+    }
     // 无分类限定的总数走档案/缓存（戳命中时不重数）。
     if (category == null && _cachedTotalCount != null) {
       return _cachedTotalCount!;
@@ -1147,7 +1322,7 @@ class MountedLibraryReader {
     try {
       final where = _categoryWhere(category);
       final rows = await _db.rawQuery(
-        'SELECT COUNT(*) AS c FROM ${_quoteIdent(_mapping.table)}'
+        'SELECT COUNT(*) AS c FROM ${_quoteIdent(_mapping!.table)}'
         '${where.$1}',
         where.$2,
       );
@@ -1172,19 +1347,40 @@ class MountedLibraryReader {
 
   /// 分页读作品（只读四样＋番号列）：覆盖层不在这里叠加，
   /// 由页面拿 [MountedOverlayStore.forMount] 的结果逐行叠。
+  /// [subCategory]/[actress] 只对外来适配格式有意义（见
+  /// [count]）；适配格式的 [query] 是番号/标题/女优名三
+  /// 面搜，通用路是标题/番号 LIKE。
   Future<List<MountedLibraryItem>> items({
     String? category,
+    String? subCategory,
+    String? actress,
     int offset = 0,
     int limit = 60,
     String query = '',
   }) async {
+    final foreign = _foreignSource;
+    if (foreign != null) {
+      try {
+        final works = await foreign.page(
+          mainCategory: category,
+          subCategory: subCategory,
+          actress: actress,
+          query: query,
+          offset: offset,
+          limit: limit,
+        );
+        return [for (final work in works) _foreignItem(work)];
+      } catch (_) {
+        return const [];
+      }
+    }
     final titleCol = _titleColumn;
     final playExpr = _playExpr;
     if (titleCol == null || playExpr == null) return const [];
     final coverCol = _coverColumn;
     final codeCol = _codeColumn;
     final categoryCol = _categoryColumn;
-    final idCol = _mapping.idColumn;
+    final idCol = _mapping!.idColumn;
     final select = <String>[
       if (idCol != null) '${_quoteIdent(idCol)} AS __mk',
       if (idCol == null && _useRowId) 'rowid AS __mk',
@@ -1230,6 +1426,29 @@ class MountedLibraryReader {
     } catch (_) {
       return const [];
     }
+  }
+
+  /// 外来适配作品 → 挂载条目：行键按作品标识（同库同作
+  /// 品恒同键，覆盖层才对得上）；分类展示串＝一级·二级
+  /// （缺哪级省哪级）；封面此格式没有，留空走详情页按番
+  /// 号补全的既有路；线路走 [buildForeignRawPlay] 打包。
+  MountedLibraryItem _foreignItem(ForeignWork work) {
+    final categoryText = [
+      work.mainCategory,
+      work.subCategory,
+    ].where((part) => part.isNotEmpty).join(' · ');
+    return MountedLibraryItem(
+      rowKey: 'fr:${work.workId}',
+      title: work.title,
+      cover: '',
+      category: categoryText,
+      rawPlay: buildForeignRawPlay(
+        videoUrls: work.videoUrls,
+        magnetUrls: work.magnetUrls,
+      ),
+      code: work.code,
+      actress: work.actress,
+    );
   }
 
   String _rowKeyOf(Map<String, Object?> row) {
