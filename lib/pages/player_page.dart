@@ -659,6 +659,10 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   /// 代际作废。取数实现可注入（[PlayerPage.danmakuFetcher]）。
   late final DanmakuLoader _danmakuLoader = DanmakuLoader(
     fetch: widget.danmakuFetcher ?? _fetchDanmaku,
+    // 本集真实时长随请求带出（运维三件批件二修正）：注入式
+    // 取数（如红果）靠它把真实时长喂进官方接口，不再拿上限
+    // 常量冒充；默认实现自己读 _duration、行为不变。
+    durationMsProvider: () => _duration.inMilliseconds,
     onLoad: (page) {
       if (!mounted) return;
       final focus = _player?.position.inMilliseconds ?? 0;

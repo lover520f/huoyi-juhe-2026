@@ -22,6 +22,9 @@ import 'drama_site_content.dart';
 import 'drama_site_search.dart';
 import 'drama_sites.dart';
 import 'engine_reading_store.dart';
+import 'hgtv_content.dart';
+import 'hongguo_danmaku.dart';
+import 'hongguo_seasons.dart';
 import 'library_store.dart';
 import 'midnight_gate.dart';
 import 'player_kernel.dart';
@@ -891,6 +894,23 @@ Future<void> _openDramaSitePlayback(
                   seriesId: seriesId,
                   videoId: chapter.itemId,
                 ),
+            // 红果弹幕（运维三件批件二）：只对红果客户端注入取数
+            // 闭包——官方时间轴评论接口、匿名只读；其他站为 null，
+            // 播放器不画弹幕入口。时长走接缝真值：播放页经调度器
+            // 把本集真实时长盖进请求（durationMs），起播首批播放
+            // 器还没吐出时长时才用上限常量兜底（窗口推进由服务
+            // 端 next_query 驱动，不依赖兜底值精确）。
+            danmakuFetcher: client is HgtvContentClient
+                ? (request) => client.danmakuPage(
+                    seriesId: seriesId,
+                    episodeId: request.vid,
+                    startOffsetMs: request.startOffsetMs,
+                    durationMs: request.durationMs > 0
+                        ? request.durationMs
+                        : hongguoDanmakuDurationCapMs,
+                    cursor: request.cursor,
+                  )
+                : null,
           ),
         ),
       );
@@ -1234,6 +1254,31 @@ Future<void> _openDramaSiteItem(
                 final page = await client.catalog('all', 1);
                 return page.items;
               },
+        // 红果「全部季」（运维三件批件三）：只对红果客户端注入——
+        // 数据走官方相关作品接口、客户端按标题词干聚合；点已上线
+        // 季递归开该季详情页。其他站零注入、零变化。
+        seasonsLoader: client is HgtvContentClient
+            ? (id) async {
+                final rows = await client.relatedWorks(id);
+                return aggregateHongguoSeasons(
+                  currentId: id,
+                  currentTitle: item.title,
+                  currentCover: item.cover,
+                  rows: rows,
+                );
+              }
+            : null,
+        onSeasonTap: client is HgtvContentClient
+            ? (entry) => openDramaSiteItem(
+                context,
+                siteId,
+                DramaSiteItem(
+                  id: entry.seriesId,
+                  title: entry.title,
+                  cover: entry.cover,
+                ),
+              )
+            : null,
         onOpenRelatedFilm: (related) =>
             openDramaSiteItem(context, siteId, related),
         // 影视区分类标签点按：站名取注册名（定制站）/ 站表名（内置站），

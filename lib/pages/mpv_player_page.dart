@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart' as mk;
 import 'package:media_kit_video/media_kit_video.dart' as mkv;
 
 import '../models/media_item.dart';
+import '../models/playlet_comment.dart';
 import '../services/api_client.dart';
 import '../services/app_log.dart';
 import '../services/drama_download_store.dart';
@@ -23,6 +24,9 @@ import '../services/player_panel_preferences.dart';
 import '../services/player_preferences.dart';
 import '../services/player_tracks.dart';
 import '../widgets/player/binge_chrome_layer.dart';
+import '../widgets/player/playlet_danmaku_layer.dart';
+import '../widgets/player/playlet_danmaku_loader.dart';
+import '../widgets/player/playlet_danmaku_settings.dart';
 import '../widgets/player/unified_chrome_spec.dart';
 
 import 'package:fqapp/widgets/xp/xp_dialog.dart';
@@ -47,7 +51,9 @@ BoxFit mpvVideoFitForMode(PlayerDisplayMode mode) =>
 /// - 回环预热：起播前同样过 LoopbackPreheat.ensureForUrl。
 /// - 自动连播：完播后按 PlayerPreferences 的自动连播偏好进下一集。
 ///
-/// 本页不承载的 EXO 页能力（弹幕／热评／跳片头片尾／画中画／
+/// 弹幕自运维三件批件二起与 EXO 页共用同一套取数／排程／渲染
+/// （仅红果入口注入 [MpvPlayerPage.danmakuFetcher] 时启用）。
+/// 本页仍不承载的 EXO 页能力（热评／跳片头片尾／画中画／
 /// 悬浮窗／预热下一集等）见本批报告能力差表；遇到 MPV 播不了
 /// 的内容（加密离线文件、内核起不来、开流失败）一律给中文原因
 /// ＋「切回 EXO」入口，经 [onFallbackToExo] 由门面以全量参数
@@ -70,6 +76,7 @@ class MpvPlayerPage extends StatefulWidget {
     required this.onFallbackToExo,
     this.onSwitchToMdk,
     this.onSourceFailed,
+    this.danmakuFetcher,
   });
 
   final String bookId;
@@ -102,6 +109,12 @@ class MpvPlayerPage extends StatefulWidget {
   /// 解析缓存，保证手动重试重新取址。
   final void Function(Chapter episode)? onSourceFailed;
 
+  /// 弹幕取数（运维三件批件二）：与 EXO 页同一个接缝。仅红果
+  /// 入口注入（官方时间轴评论、匿名只读）；为空时本页不画
+  /// 弹幕层、菜单里也没有弹幕入口。
+  final Future<PlayletCommentPage> Function(DanmakuFetchRequest request)?
+  danmakuFetcher;
+
   @override
   State<MpvPlayerPage> createState() => _MpvPlayerPageState();
 }
@@ -132,6 +145,18 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
   List<ExternalSubtitle> _externalSubs = const [];
   bool _defaultSubApplied = false;
   String _subtitleLabel = '关闭';
+
+  /// 红果弹幕（运维三件批件二）：时间轴／调度／开关／设置与
+  /// EXO 页同一套实现与同一份落盘偏好，两核表现一致。取数器
+  /// 为空 = 本次入口不是红果内容，整套不启用。
+  final DanmakuTimeline _danmaku = DanmakuTimeline();
+  final ValueNotifier<Duration> _danmakuPosition = ValueNotifier(
+    Duration.zero,
+  );
+  DanmakuLoader? _danmakuLoader;
+  bool _danmakuEnabled = DanmakuPreference.defaultEnabled;
+  DanmakuSettings _danmakuSettings = const DanmakuSettings();
+  Timer? _danmakuProgressTimer;
 
   /// 画面模式（铺满批）：与 EXO 面同一份落盘状态（loadMode＋
   /// loadFillScreen 推导，见 _bootstrap），默认等比铺满。
@@ -179,7 +204,93 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
     _progressTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       _onProgressTick();
     });
+    _setupDanmaku();
     unawaited(_bootstrap());
+  }
+
+  /// 弹幕装配（仅红果入口）：调度器与 EXO 页同构——回包并进
+  /// 时间轴、超限裁剪回告调度器；1 秒心跳喂进度补数（与 EXO
+  /// 页同节流，不挂高频位置流）；本集真实时长经调度器盖进
+  /// 每页请求（与 EXO 页同一接缝口径）。
+  void _setupDanmaku() {
+    final fetcher = widget.danmakuFetcher;
+    if (fetcher == null) return;
+    _danmakuLoader = DanmakuLoader(
+      fetch: fetcher,
+      durationMsProvider: () => _duration.inMilliseconds,
+      onLoad: (page) {
+        if (_disposed || !mounted) return;
+        setState(() {
+          final retention = _danmaku.load(
+            page,
+            focusMs: _position.inMilliseconds,
+          );
+          if (retention.dropped) {
+            _danmakuLoader?.noteRetainedRange(
+              minOffsetMs: retention.minOffsetMs,
+              maxOffsetMs: retention.maxOffsetMs,
+              droppedBehind: retention.droppedBehind,
+              droppedAhead: retention.droppedAhead,
+              emptied: retention.emptied,
+            );
+          }
+        });
+      },
+    );
+    unawaited(_loadDanmakuPreferences());
+    _danmakuProgressTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!_danmakuEnabled || !_playing || _buffering || _errorText != null) {
+        return;
+      }
+      _danmakuLoader?.onProgress(_position.inMilliseconds);
+    });
+  }
+
+  Future<void> _loadDanmakuPreferences() async {
+    try {
+      final enabled = await DanmakuPreference.load();
+      final settings = await DanmakuSettings.load();
+      if (_disposed || !mounted) return;
+      setState(() {
+        _danmakuEnabled = enabled;
+        _danmakuSettings = settings;
+      });
+      _danmakuLoader?.setEnabled(enabled);
+    } catch (_) {
+      // 偏好读不到保持默认开启，不挡播放。
+    }
+  }
+
+  void _toggleDanmaku() {
+    final next = !_danmakuEnabled;
+    setState(() => _danmakuEnabled = next);
+    _danmakuLoader?.setEnabled(next);
+    unawaited(DanmakuPreference.save(next));
+  }
+
+  void _showDanmakuSettings() {
+    final landscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.black87,
+      builder: (_) => SafeArea(
+        child: PlayletDanmakuSettingsPanel(
+          settings: _danmakuSettings,
+          landscape: landscape,
+          onChanged: (settings) {
+            if (!mounted) return;
+            setState(() => _danmakuSettings = settings);
+            unawaited(DanmakuSettings.save(settings));
+          },
+          onReset: () {
+            if (!mounted) return;
+            setState(() => _danmakuSettings = const DanmakuSettings());
+            unawaited(DanmakuSettings.save(const DanmakuSettings()));
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _bootstrap() async {
@@ -243,6 +354,9 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
     _loadGeneration++;
     unawaited(_persistProgress());
     _progressTimer?.cancel();
+    _danmakuProgressTimer?.cancel();
+    _danmakuLoader?.dispose();
+    _danmakuPosition.dispose();
     _hideTimer?.cancel();
     for (final sub in _subscriptions) {
       unawaited(sub.cancel());
@@ -289,7 +403,15 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
       _defaultSubApplied = false;
       _subtitleLabel = '关闭';
     });
+    // 弹幕切集：整池作废后按本集 vid 与续播起点重灌（与 EXO 页
+    // 的 _startDanmakuForEpisode 同口径）。
+    _danmaku.reset();
+    _danmakuPosition.value = Duration.zero;
     final episode = widget.eps[index];
+    _danmakuLoader?.reset(
+      vid: episode.itemId,
+      startMs: _resumeStartFor(index)?.inMilliseconds ?? 0,
+    );
     try {
       final offline = await _offlineSource(episode);
       final source = offline ?? await _sources.request(episode).future;
@@ -431,6 +553,9 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
       }),
       player.stream.position.listen((position) {
         if (_disposed) return;
+        // 弹幕层的位置校准走 ValueNotifier（不触发整页 setState），
+        // 层内帧时钟在两次回报之间外推。
+        _danmakuPosition.value = position;
         if (position.inSeconds != _position.inSeconds) {
           setState(() => _position = position);
         }
@@ -828,6 +953,24 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
               )
             else
               const ColoredBox(color: Colors.black),
+            // 红果弹幕层（运维三件批件二）：与 EXO 页同一渲染层，
+            // 只在红果入口（danmakuFetcher 非空）时叠；条目为空
+            // 时层内自然不画。刷剧形态下同样在画布层之上、
+            // 皮肤层之下。
+            if (widget.danmakuFetcher != null)
+              Positioned.fill(
+                child: PlayletDanmakuLayer(
+                  entries: _danmaku.entries,
+                  position: _danmakuPosition,
+                  rate: _rate,
+                  playing: _playing && !_buffering,
+                  enabled: _danmakuEnabled,
+                  landscape:
+                      MediaQuery.orientationOf(context) ==
+                      Orientation.landscape,
+                  settings: _danmakuSettings,
+                ),
+              ),
             if ((_loading || _buffering) && _errorText == null)
               const Center(
                 child: CircularProgressIndicator(color: Colors.white),
@@ -865,6 +1008,7 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
                     setState(() => _position = target),
                 onSeeked: (target) {
                   unawaited(_player?.seek(target));
+                  _danmakuLoader?.onSeek(target.inMilliseconds);
                   _pokeControls();
                 },
                 onOpenEpisodes: () => unawaited(_showEpisodeSheet()),
@@ -1064,11 +1208,13 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
                             : null,
                         onChangeEnd: _duration > Duration.zero
                             ? (value) {
-                                unawaited(
-                                  _player?.seek(
-                                    Duration(milliseconds: value.round()),
-                                  ),
+                                final target = Duration(
+                                  milliseconds: value.round(),
                                 );
+                                unawaited(_player?.seek(target));
+                                // seek 后弹幕按新位置补数（调度器
+                                // 自己清游标重取，与 EXO 页同口径）。
+                                _danmakuLoader?.onSeek(target.inMilliseconds);
                                 _pokeControls();
                               }
                             : null,
@@ -1130,6 +1276,10 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
                         _cycleDisplayMode();
                       } else if (value == 'binge') {
                         _setBingeMode(true);
+                      } else if (value == 'danmaku') {
+                        _toggleDanmaku();
+                      } else if (value == 'danmakuSettings') {
+                        _showDanmakuSettings();
                       } else if (value == 'bingeSwitch') {
                         unawaited(
                           PlayerPreferences.setBingeEnabled(
@@ -1149,6 +1299,18 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
                         value: 'kernel',
                         child: Text('播放器内核'),
                       ),
+                      // 弹幕入口只在红果内容出现（与 EXO 页同口径：
+                      // 其他站不显示弹幕入口）。
+                      if (widget.danmakuFetcher != null) ...[
+                        PopupMenuItem(
+                          value: 'danmaku',
+                          child: Text(_danmakuEnabled ? '弹幕 · 开' : '弹幕 · 关'),
+                        ),
+                        const PopupMenuItem(
+                          value: 'danmakuSettings',
+                          child: Text('弹幕设置'),
+                        ),
+                      ],
                       // 刷剧入口（档2 批）：总开关开着＋多集才摆行，
                       // 与三核同一显隐口径；总开关行恒摆（关着也要
                       // 有地方打开）。

@@ -1301,6 +1301,29 @@ class HongguoAccountHttpTransport implements HongguoAccountTransport {
       gzip: true,
     );
   }
+
+  @override
+  Future<void> unreserve(
+    HongguoAccountSession session,
+    String seriesId,
+  ) async {
+    if (!RegExp(r'^[0-9]{1,19}$').hasMatch(seriesId)) {
+      throw HongguoAccountError('预约编号无效');
+    }
+    final id = int.tryParse(seriesId);
+    if (id == null) throw HongguoAccountError('预约编号无效');
+    await _accountJson(
+      session,
+      '/reading/bookapi/search/uncover_subscribe/v1/',
+      body: {
+        'item_id': id,
+        'item_type': 3,
+        'op_type': 2,
+        'subscribe_source': 0,
+      },
+      gzip: true,
+    );
+  }
 }
 
 // ── 登录状态机与同步服务 ──────────────────────────────────────────────
@@ -1917,6 +1940,35 @@ class HongguoAccountService extends ChangeNotifier {
           : '红果已接受预约请求，尚未在账号列表确认。请刷新预约状态，或在手机红果核对是否新增。';
     } on HongguoAccountError catch (e) {
       return '预约未完成：${e.message}';
+    } finally {
+      _busy = false;
+      notifyListeners();
+    }
+  }
+
+  /// 取消一部待上线作品的预约（与 [reserveSeries] 对称，
+  /// uncover_subscribe 的 op_type=2）。写后重读待上线列表核对，
+  /// 还在列表里如实报“未确认”，不冒充已取消。
+  Future<String> cancelReservation(String seriesId) async {
+    final session = _session;
+    if (session == null) return '请先登录红果账号';
+    if (_busy) return '账号操作进行中，请稍候';
+    if (!isReserved(seriesId)) return '该作品不在当前账号的预约列表中';
+    _busy = true;
+    notifyListeners();
+    final attempt = _transportFactory();
+    try {
+      await attempt.unreserve(session, seriesId);
+      final rows = await attempt.fetchReservations(session, false);
+      await _cloudStore.putReservations(session.userId, false, rows);
+      final stillThere = rows.any(
+        (e) => e.seriesId == seriesId || e.seriesId == 'reservation:$seriesId',
+      );
+      return stillThere
+          ? '红果已接受取消请求，尚未在账号列表确认。请刷新预约状态，或在手机红果核对是否已移除。'
+          : '已取消预约';
+    } on HongguoAccountError catch (e) {
+      return '取消未完成：${e.message}';
     } finally {
       _busy = false;
       notifyListeners();

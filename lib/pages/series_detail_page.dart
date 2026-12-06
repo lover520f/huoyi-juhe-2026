@@ -25,6 +25,7 @@ import '../services/api_client.dart';
 import '../services/backend_transport.dart';
 import '../services/drama_site_content.dart' show DramaSiteItem;
 import '../services/film_detail_fill.dart';
+import '../services/hongguo_seasons.dart';
 import '../services/library_store.dart';
 import '../services/native_player.dart' show NativePlayer;
 import '../services/player_history.dart';
@@ -36,6 +37,7 @@ import '../widgets/home/home_media_card.dart';
 import '../widgets/home/home_shelf.dart' show homeCardExtent;
 import '../widgets/player/playlet_comment_panel.dart';
 import '../widgets/player/story_player_panel.dart' show SeriesStatus;
+import '../widgets/series_detail/hongguo_seasons_section.dart';
 import '../widgets/series_detail/series_detail_book.dart';
 import '../widgets/series_detail/series_detail_common.dart';
 import '../widgets/series_detail/series_detail_episodes.dart';
@@ -102,6 +104,8 @@ class SeriesDetailPage extends StatefulWidget {
     this.contentLoader,
     this.relatedLoader,
     this.homeRelatedLoader,
+    this.seasonsLoader,
+    this.onSeasonTap,
     this.onOpenRelatedFilm,
     this.onOpenRelatedSeries,
     this.onFilmCategoryTap,
@@ -192,6 +196,14 @@ class SeriesDetailPage extends StatefulWidget {
   /// 推荐视频区已展示的条目与当前这部。为空时不画相关推荐区。
   final Future<List<DramaSiteItem>> Function(String seriesId)?
   homeRelatedLoader;
+
+  /// 红果专属（运维三件批件三）：「全部季」聚合加载器（官方相关
+  /// 作品 + 标题词干聚合）。只有红果入口传；为空时不画全部季区。
+  final Future<List<HongguoSeasonEntry>> Function(String seriesId)?
+  seasonsLoader;
+
+  /// 红果专属：点「全部季」里已上线季的卡（进该季详情页）。
+  final void Function(HongguoSeasonEntry entry)? onSeasonTap;
 
   /// 影视区专属：点推荐卡片的打开方式（`openDramaSiteItem` 传，调
   /// `openDramaSiteItem` 进新详情页）。为空时点卡片不做事。
@@ -1251,6 +1263,7 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                           // 不在这里。播放线路折进「站源」行，不再单独成区；
                           // 剧评 / 原著是短剧专属，影视区没有。
                           SliverToBoxAdapter(child: _filmMoyiDetail()),
+                          SliverToBoxAdapter(child: _filmSeasonsSection()),
                           SliverToBoxAdapter(child: _filmStillsSection()),
                           SliverToBoxAdapter(child: _filmRecommendedSection()),
                           SliverToBoxAdapter(child: _filmRelatedSection()),
@@ -2142,6 +2155,23 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
           onPressed: _toggleShelf,
         );
       },
+    );
+  }
+
+  /// 红果「全部季」区（运维三件批件三）：只有红果入口注入
+  /// seasonsLoader/onSeasonTap 时才画；聚合不足两季或取数失败
+  /// 时区块自己收成零高（见 HongguoSeasonsSection）。
+  Widget _filmSeasonsSection() {
+    final loader = widget.seasonsLoader;
+    final onTap = widget.onSeasonTap;
+    if (loader == null || onTap == null) {
+      return const SizedBox.shrink(
+        key: ValueKey('series-detail-seasons-section'),
+      );
+    }
+    return HongguoSeasonsSection(
+      loader: () => loader(widget.seriesId),
+      onOpenSeason: onTap,
     );
   }
 

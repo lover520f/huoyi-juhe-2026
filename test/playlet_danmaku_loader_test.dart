@@ -423,6 +423,38 @@ void main() {
     });
   });
 
+  group('真实时长盖入请求（运维三件批件二修正）', () {
+    test('发出瞬间现读 provider：首批未知、知道后带真值', () {
+      fakeAsync((async) {
+        var knownMs = 0;
+        final timedFetch = _ControlledFetch();
+        final timed = DanmakuLoader(
+          fetch: timedFetch.call,
+          durationMsProvider: () => knownMs,
+        );
+        timed.reset(vid: 'v9');
+        // 起播首批：播放器还没吐出时长，请求按未知（0）发。
+        expect(timedFetch.requests.single.durationMs, 0);
+        timedFetch.serve(0, pageOf(hasMore: true, nextQueryMs: 30000));
+        async.flushMicrotasks();
+        // 时长到达后，后续补数请求带真实时长，不带旧值。
+        knownMs = 754000;
+        timed.onProgress(15000);
+        expect(timedFetch.requests.last.durationMs, 754000);
+        expect(timedFetch.requests.last.reason, DanmakuRequestReason.prefetch);
+        expect(timedFetch.requests.last.startOffsetMs, 30000);
+        timed.dispose();
+      });
+    });
+
+    test('没有 provider 时请求恒为未知（旧行为不变）', () {
+      fakeAsync((async) {
+        loader.reset(vid: 'v1');
+        expect(fetch.requests.single.durationMs, 0);
+      });
+    });
+  });
+
   test('the timeline keeps four official pages around the playhead', () {
     final timeline = DanmakuTimeline();
     final comments = <PlayletComment>[

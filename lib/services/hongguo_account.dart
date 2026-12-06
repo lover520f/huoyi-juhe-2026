@@ -424,4 +424,9 @@ abstract interface class HongguoAccountTransport {
     String seriesId, {
     required bool upcoming,
   });
+
+  /// 取消一部待上线作品的预约（与 [reserve] 对称，同一接口
+  /// op_type=2）。只认 code=0 的回执，调用方须重读列表核对，
+  /// 核对不上不得报“已取消”。
+  Future<void> unreserve(HongguoAccountSession session, String seriesId);
 }
