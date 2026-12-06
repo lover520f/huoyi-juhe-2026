@@ -14,7 +14,6 @@ import '../../actress/jav_code_meta.dart';
 import '../../actress/whos_json_index.dart';
 import '../ds_app_installer.dart';
 import '../ds_market.dart';
-import '../ds_resource_packs.dart';
 import '../idj_plugin_store.dart';
 import '../jar_bridge.dart';
 import '../live_subscriptions.dart';
@@ -486,26 +485,15 @@ class PluginMarketStore {
     return _installFxpPackage(manifest, parsed.files, entry);
   }
 
-  /// DS 绿点条目的点装分流：游戏资源包解压落盘（自带账），
-  /// apk 交系统安装器（不建账、不冒充已装——装没装由系统
-  /// 安装器与用户定）。安装器自带下载与 md5 校验。
+  /// DS 绿点条目的点装：apk 交系统安装器（不建账、不冒充
+  /// 已装——装没装由系统安装器与用户定）。安装器自带下载
+  /// 与 md5 校验。
   Future<MarketInstallOutcome> _installDsEntry(
     MarketPluginEntry entry, {
     MarketProgress? onProgress,
   }) async {
     final dsEntry = entry.toDsEntry(Uri.parse(kPluginMarketIndexUrl));
     try {
-      if (dsEntry.isGamePack) {
-        onProgress?.call(0.4, '正在下载并解压资源包…');
-        final record = await DsResourcePackStore.instance.install(dsEntry);
-        final installed = await installedVersions();
-        installed[entry.pluginId] = entry.version;
-        await _writeInstalled(installed);
-        return MarketInstallOutcome(
-          ok: true,
-          message: '资源包「${record.name}」已装好（${record.fileCount} 个文件）',
-        );
-      }
       onProgress?.call(0.4, '正在下载应用…');
       final failure = await DsAppInstaller.instance.downloadAndLaunchInstall(
         dsEntry,
@@ -876,13 +864,6 @@ class PluginMarketStore {
       installed.remove(entry.pluginId);
       await _writeInstalled(installed);
       return const MarketInstallOutcome(ok: true, message: '女优库数据包已卸载');
-    }
-    if (entry.isDs && dsGamePackIds.contains(entry.pluginId)) {
-      await DsResourcePackStore.instance.uninstall(entry.pluginId);
-      final installed = await installedVersions();
-      installed.remove(entry.pluginId);
-      await _writeInstalled(installed);
-      return const MarketInstallOutcome(ok: true, message: '资源包已卸载');
     }
     final registry = SourceRegistry.instance;
     await registry.load();

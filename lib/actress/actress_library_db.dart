@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:sqflite/sqflite.dart';
 
@@ -241,8 +240,6 @@ class ActressLibraryDbFallback {
           return await _works(query, tables, params);
         case 'actresses':
           return await _actresses(query, tables, params);
-        case 'dropPool':
-          return await _dropPool(query, tables);
         case 'tags':
           return await _tags(query, tables);
         case 'detail':
@@ -892,113 +889,6 @@ class ActressLibraryDbFallback {
           },
       ],
     };
-  }
-
-  /// 游戏掉落池（2026-11-29 游戏爆女优男优批）：全名册一次
-  /// 读全——每位演员给登记名、头像、性别、实际作品数，外加
-  /// 「本人作品封面候选」（只给没头像的人凑：联表扫她名下
-  /// 作品的 pic_url，Dart 侧蓄水池抽样每人最多 8 张；图只
-  /// 出自她本人作品，不许串人）。同名合并口径与 _actresses
-  /// 一致：归一键合并、计数按不同拼写各加一次、头像/性别
-  /// 取首个非空。通用标注行「素人」不是真人，不入池。
-  Future<Map<String, dynamic>> _dropPool(
-    ActressLibRawQuery query,
-    Set<String> tables,
-  ) async {
-    if (!tables.contains('actresses')) {
-      return {'ok': false, 'error': '本地库无演员表'};
-    }
-    final actressCols = await _columnSet(query, 'actresses');
-    final sexExpr = actressCols.contains('sex') ? 'a.sex' : "''";
-    final rows = await query(
-      'SELECT a.name AS name, a.avatar AS avatar, $sexExpr AS sex '
-      'FROM actresses a ORDER BY a.name ASC',
-    );
-    // 作品数：瘦身走关联表现算；完整库有 index_categories
-    // 计数表就走索引表（与 _actresses 同口径）。
-    // 没有关联表 = 这个库根本算不出作品数，那给的是「未知」
-    // （-1），不是「0 部」——服务层的「作品 0 部不爆」只认
-    // 真数出来的 0（2026-12-03 用户令）。
-    final countsKnown = tables.contains('video_actress');
-    final counts = <String, int>{};
-    if (countsKnown) {
-      final countRows = !_isSlim && tables.contains('index_categories')
-          ? await query(
-              "SELECT category_name AS name, video_count AS c "
-              "FROM index_categories WHERE category_type = 'actress'",
-            )
-          : await query(
-              'SELECT a.name AS name, COUNT(*) AS c FROM video_actress va '
-              'JOIN actresses a ON a.cate_id = va.cate_id GROUP BY a.name',
-            );
-      for (final row in countRows) {
-        counts[row['name']?.toString() ?? ''] =
-            (row['c'] as num?)?.toInt() ?? 0;
-      }
-    }
-    // 没头像者的本人作品封面候选（蓄水池抽样，种子固定只为
-    // 单测可复现；抽谁在服务层出卡/绑定时再随机）。
-    final imagesByName = <String, List<String>>{};
-    if (tables.contains('video_actress') && tables.contains('videos')) {
-      final coverRows = await query(
-        'SELECT a.name AS name, v.pic_url AS pic FROM video_actress va '
-        'JOIN actresses a ON a.cate_id = va.cate_id '
-        'JOIN videos v ON v.vod_id = va.vod_id '
-        "WHERE (a.avatar IS NULL OR a.avatar = '') "
-        "AND v.pic_url IS NOT NULL AND v.pic_url <> ''",
-      );
-      final seen = <String, int>{};
-      final rng = math.Random(20261129);
-      for (final row in coverRows) {
-        final name = row['name']?.toString() ?? '';
-        final pic = row['pic']?.toString() ?? '';
-        if (name.isEmpty || pic.isEmpty) continue;
-        final list = imagesByName.putIfAbsent(name, () => <String>[]);
-        final n = seen[name] = (seen[name] ?? 0) + 1;
-        if (list.length < 8) {
-          list.add(pic);
-        } else if (rng.nextInt(n) < 8) {
-          list[rng.nextInt(list.length)] = pic;
-        }
-      }
-    }
-    final merged = <String, Map<String, dynamic>>{};
-    final countedNames = <String, Set<String>>{};
-    for (final row in rows) {
-      final name = row['name']?.toString() ?? '';
-      final key = actressNameKey(name);
-      if (key.isEmpty || name == '素人') continue;
-      final entry = merged.putIfAbsent(
-        key,
-        () => <String, dynamic>{
-          'name': name,
-          'avatar': '',
-          'sex': '',
-          'count': 0,
-          'images': <String>[],
-        },
-      );
-      if ((entry['avatar'] as String).isEmpty) {
-        entry['avatar'] = row['avatar']?.toString() ?? '';
-      }
-      if ((entry['sex'] as String).isEmpty) {
-        entry['sex'] = row['sex']?.toString() ?? '';
-      }
-      if (countedNames.putIfAbsent(key, () => <String>{}).add(name)) {
-        entry['count'] =
-            countsKnown ? (entry['count'] as int) + (counts[name] ?? 0) : -1;
-        final imgs = imagesByName[name];
-        if (imgs != null) {
-          final mergedImgs = entry['images'] as List<String>;
-          for (final img in imgs) {
-            if (mergedImgs.length < 8 && !mergedImgs.contains(img)) {
-              mergedImgs.add(img);
-            }
-          }
-        }
-      }
-    }
-    return {'ok': true, 'pool': merged.values.toList()};
   }
 
   /// 瘦身标签计数：一遍扫 videos.tags（'|' 分隔文本）在

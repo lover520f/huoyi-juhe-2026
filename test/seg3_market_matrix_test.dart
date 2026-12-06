@@ -273,12 +273,15 @@ void main() {
           expect(entry.unsupportedReason, verdict.reason);
         }
       }
-      final gamePacks = ds.where((e) => dsGamePackIds.contains(e.pluginId));
-      expect(gamePacks.length, 2, reason: '游戏资源包两条');
+      // 游戏资源包整链已摘除（2026-12-06 合并清点工单）：两条
+      // 仍在索引里，但不再有解压落盘通道、按普通 source 包判红。
+      final gamePacks = ds.where(
+        (e) => e.pluginId == 'nes-games' || e.pluginId == 'j2me-games',
+      );
+      expect(gamePacks.length, 2, reason: '游戏资源包两条仍在索引');
       for (final pack in gamePacks) {
-        expect(pack.installable, isTrue, reason: '资源包判绿：${pack.pluginId}');
-        expect(pack.toDsEntry(Uri.parse(kPluginMarketIndexUrl)).isGamePack,
-            isTrue);
+        expect(pack.installable, isFalse,
+            reason: '资源包不再判绿：${pack.pluginId}');
       }
       final catlib = ds.firstWhere((e) => e.pluginId == 'catlib');
       expect(catlib.unsupportedReason, contains('QJS'));
