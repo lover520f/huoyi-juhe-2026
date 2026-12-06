@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../actress/actress_db_market.dart';
@@ -15,6 +16,7 @@ import '../ds_app_installer.dart';
 import '../ds_market.dart';
 import '../ds_resource_packs.dart';
 import '../idj_plugin_store.dart';
+import '../jar_bridge.dart';
 import '../live_subscriptions.dart';
 import '../source_registry.dart';
 import 'fxp_package.dart';
@@ -28,9 +30,12 @@ import 'module_install.dart';
 ///
 /// - py 载荷（`assets/stations/py/*.py`）→ [SourceRegistry.addPyImport]，
 ///   装完即进站点列表，直接能选源、能播放（Python 桥在本包内已具备）。
+/// - jar 载荷（jarImport 站行）→ 载荷按 md5 去重落盘 +
+///   [SourceRegistry.addJarImportFromFile] 本地登记，装完走现成
+///   JarBridge 运行时（仅 Android，非安卓平台条目级判红）。
 /// - `.idjplugin`（JSON 脚本包）→ idj 插件仓库，装完由 idj 运行时接管。
-/// - 直播/模块/jar 载荷：本树没有对应消费端，安装时如实报「本机不支持」，
-///   绝不装完假活。
+/// - 直播/模块载荷各有消费链（直播订阅落盘 / 模块消费链）；没有
+///   对应消费端的形态安装时如实报「本机不支持」，绝不装完假活。
 ///
 /// 索引缓存落 SharedPreferences，断网时用上一次的；下载按条目 sha256
 /// 校验，哈希不符拒装（损坏包不落盘）。
@@ -111,6 +116,12 @@ class MarketPluginEntry {
   /// 文本插件包（`.idjplugin`）。
   bool get isIdj => !isFxp && !isDs;
 
+  /// jar 站包（51 条同构：pluginId 形如 `com.fanren.plugin.jar.*`，
+  /// 包内恰一个 jar 载荷 + jarImport 站行）。索引行没有站行明细，
+  /// 条目级只能凭这个登记形态识别——包内行形态的最终把关在
+  /// 格式层 parseFxpPackage 与分发层（见 _installFxpPackage）。
+  bool get isJarPackage => isFxp && pluginId.contains('.jar.');
+
   /// data 标准件（女优库数据库/索引数据包）：只走专用路。
   bool get isDataPackage =>
       pluginId == ActressDbPackage.packageId ||
@@ -145,6 +156,12 @@ class MarketPluginEntry {
     }
     if (isIdj) return '';
     if (isDataPackage) return '';
+    // jar 站包：消费端是 JarBridge（仅 Android）。非安卓平台在
+    // 条目级就判红给原因，不许挂绿点让人下载完才在分发层失败
+    // （判定改真：绿点 = 本机真有消费端）。
+    if (isJarPackage && !JarBridge.supported) {
+      return 'jar 站点要靠安卓的 jar 运行时，本机平台装不了';
+    }
     return switch (category) {
       '影视' || '听书' || '短剧' || '小说' || '漫画' => '',
       // 直播包：包内 m3u 行走直播订阅落盘（见 _installFxpPackage）。
@@ -533,7 +550,8 @@ class PluginMarketStore {
     }
   }
 
-  /// FXPK 包：py 载荷 → py 站点；其余载荷如实报不支持。
+  /// FXPK 包：py 载荷 → py 站点；jar 载荷 → 去重落盘 + 本地
+  /// 登记（jarImport 站行）；直播行走订阅落盘；其余如实报不支持。
   Future<MarketInstallOutcome> _installFxpPackage(
     FxpManifest manifest,
     Map<String, List<int>> files,
@@ -586,6 +604,9 @@ class PluginMarketStore {
     await registry.load();
     var added = 0;
     final skipped = <String>[];
+    // jar 行因平台无 jar 桥被跳过的计数：added==0 时据此给平台
+    // 原因，不套「格式不支持」的误导文案（包本身是合规的）。
+    var jarPlatformSkipped = 0;
     for (final row in manifest.stations) {
       // 直播行：包内 m3u 走直播订阅落盘、远程 m3u 走远程订阅；
       // 平台行（livePlatform）没有平台代码消费端，如实跳过计数。
@@ -614,8 +635,48 @@ class PluginMarketStore {
         }
         continue;
       }
-      // 格式层里 py 站点行的 kind 值就是 pyImport（不是 py）；
-      // jar 行本版没有消费端，按不支持跳过并如实计数。
+      // jar 站行：载荷按 jarMd5 去重落盘（51 个市场包共用同一份
+      // zakatv.jar、只存一份），再走本地文件登记口进站点表，
+      // 取数走现成 JarBridge 运行时。md5 对不上、平台没有 jar
+      // 桥、登记失败都如实跳过计数，不装假活。
+      if (row.kind == 'jarImport') {
+        final payload = files['$fxpJarDir/${row.jarFile}'];
+        if (payload == null) {
+          skipped.add(row.name);
+          continue;
+        }
+        if (!JarBridge.supported) {
+          jarPlatformSkipped++;
+          skipped.add(row.name);
+          continue;
+        }
+        final actualMd5 = md5.convert(payload).toString();
+        final expectedMd5 = row.jarMd5.trim().toLowerCase();
+        if (expectedMd5.isNotEmpty && actualMd5 != expectedMd5) {
+          skipped.add(row.name);
+          continue;
+        }
+        try {
+          final jarFile = await _writeFxpJarPayload(
+            expectedMd5.isEmpty ? actualMd5 : expectedMd5,
+            payload,
+          );
+          await registry.addJarImportFromFile(
+            row.name,
+            filePath: jarFile.path,
+            className: row.className,
+            md5: expectedMd5.isEmpty ? actualMd5 : expectedMd5,
+            ext: row.ext,
+            contentType: _contentTypeOf(row.zone),
+            pluginId: manifest.pluginId,
+          );
+          added++;
+        } catch (_) {
+          skipped.add(row.name);
+        }
+        continue;
+      }
+      // 格式层里 py 站点行的 kind 值就是 pyImport（不是 py）。
       if (row.kind != 'pyImport' || row.file.isEmpty) {
         skipped.add(row.name);
         continue;
@@ -643,7 +704,9 @@ class PluginMarketStore {
         ok: false,
         message: skipped.isEmpty
             ? '包里没有能用的站点'
-            : '包里的站点格式本机不支持（${skipped.length} 个未导入）',
+            : jarPlatformSkipped == skipped.length
+                ? '这些是 jar 站点，要靠安卓的 jar 运行时，本机平台装不了'
+                : '包里的站点本机没能导入（${skipped.length} 个未导入）',
       );
     }
     onProgress?.call(0.95, '正在登记站点…');
@@ -657,6 +720,27 @@ class PluginMarketStore {
           : '已装好 $added 个站点，${skipped.length} 个跳过',
       addedSites: added,
     );
+  }
+
+  /// jar 载荷去重落盘：应用支持目录 `fxp_jars/<md5>.jar`，同
+  /// md5 只存一份（51 个市场包共用同一份 zakatv.jar）；已落盘
+  /// 且复算 md5 对得上就复用，对不上覆写自愈。
+  Future<File> _writeFxpJarPayload(String md5Hex, List<int> payload) async {
+    final support = await getApplicationSupportDirectory();
+    final dir = Directory('${support.path}/fxp_jars');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    final file = File('${dir.path}/$md5Hex.jar');
+    if (await file.exists()) {
+      try {
+        if (md5.convert(await file.readAsBytes()).toString() == md5Hex) {
+          return file;
+        }
+      } catch (_) {
+        // 读不出来就覆写。
+      }
+    }
+    await file.writeAsBytes(payload, flush: true);
+    return file;
   }
 
   /// 索引数据包落盘（R6 标准件落点）：包内 data 载荷逐件写
@@ -802,6 +886,9 @@ class PluginMarketStore {
     }
     final registry = SourceRegistry.instance;
     await registry.load();
+    // jar 站行按分发标记摘（落盘 jar 无人再引用时由登记层一并
+    // 删文件）；其余站行沿用按插件前缀对账的口径。
+    final jarRemoved = await registry.removeFxpJarSources(entry.pluginId);
     final removed = <String>[];
     for (final source in registry.custom.toList()) {
       final address = source.address;
@@ -816,9 +903,10 @@ class PluginMarketStore {
     final installed = await installedVersions();
     installed.remove(entry.pluginId);
     await _writeInstalled(installed);
-    if (removed.isEmpty) {
+    final totalRemoved = removed.length + jarRemoved;
+    if (totalRemoved == 0) {
       return const MarketInstallOutcome(ok: true, message: '已从已装列表移除');
     }
-    return MarketInstallOutcome(ok: true, message: '已卸载 ${removed.length} 个站点');
+    return MarketInstallOutcome(ok: true, message: '已卸载 $totalRemoved 个站点');
   }
 }
