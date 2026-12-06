@@ -892,6 +892,7 @@ class _ActressWorkDetailPageState extends State<ActressWorkDetailPage> {
     _dbMagnets = magnets;
     if (_playingUrl == null && !_playBusy) _setupMountedLines();
     if (_dbMagnets.isNotEmpty) unawaited(_resolveDbMagnetState());
+    if (_dbMagnets.isNotEmpty) unawaited(_runMountedDbMagnetAutoOffline());
   }
 
   /// 当前集的线路重建：挂载线恒排池首；在线/网盘竞速线保
@@ -2036,6 +2037,39 @@ class _ActressWorkDetailPageState extends State<ActressWorkDetailPage> {
         final index = _magnets.indexWhere((m) => m.url == result.chosenUrl);
         if (index >= 0) _submittedMagnetRows.add(index);
       }
+    });
+  }
+
+  /// 挂载（外来库）作品自带磁力的自动离线守卫：一打开最多
+  /// 跑一轮（见 [_runMountedDbMagnetAutoOffline]）。
+  var _dbMagnetAutoOfflineTried = false;
+
+  /// 挂载（外来库）作品自带磁力的自动离线（2026-12-06 嗅
+  /// 探批追加口径「自动提交给播放器播放」）：外来库作品点
+  /// 开后，磁力线不许只摆链接——走与 JavDB 磁力同一套自动
+  /// 离线编排（[ActressAutoOffline]：已登录才真提交，未登
+  /// 录只留中文小字、不提交；点按磁力行仍走既有登录引
+  /// 导）。此前自带磁力只做三态展示（_resolveDbMagnet-
+  /// State），自动离线只吃 JavDB / 网页补位磁力，外来库磁
+  /// 力永远漏交。结果只落下载区一行状态小字，不弹窗、不
+  /// 挡播放；直链（m3u8 等）走 _playBest 竞速自动起播，
+  /// 不经这里。
+  Future<void> _runMountedDbMagnetAutoOffline() async {
+    if (_dbMagnetAutoOfflineTried || _dbMagnets.isEmpty) return;
+    _dbMagnetAutoOfflineTried = true;
+    final runner = widget.autoOffline ?? _prodAutoOffline;
+    final result = await runner.run(
+      code: _code,
+      links: [for (final url in _dbMagnets) (name: _title, url: url)],
+    );
+    if (!mounted || result.message.isEmpty) return;
+    setState(() {
+      _autoOfflineNote = result.message;
+      _autoOfflineNoteGood =
+          result.outcome == AutoOfflineOutcome.submitted ||
+          result.outcome == AutoOfflineOutcome.alreadySubmitted ||
+          result.outcome == AutoOfflineOutcome.alreadyInTasks ||
+          result.outcome == AutoOfflineOutcome.alreadyInDrive;
     });
   }
 
@@ -4025,6 +4059,27 @@ class _ActressWorkDetailPageState extends State<ActressWorkDetailPage> {
               ),
             ),
           ),
+          // 自动离线结论小字（2026-12-06 嗅探批追加口径）：
+          // 库内磁力自动提交的结果也要在场可见——「下载链
+          // 接」区（在线磁力）不在场时由本区代摆，两区同在
+          // 时只在下载链接区摆一份，不重复。
+          if (_magnets.isEmpty && _autoOfflineNote.isNotEmpty)
+            Padding(
+              key: const ValueKey('work-detail-db-auto-offline-note'),
+              padding: const EdgeInsets.only(top: 1, bottom: 3),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _autoOfflineNote,
+                  style: TextStyle(
+                    color: _autoOfflineNoteGood
+                        ? const Color(0xFF55B16C)
+                        : Neon.textDim,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ),
           if (_magnetPlayProgress != null)
             Padding(
               key: const ValueKey('work-detail-db-magnet-wait-note'),

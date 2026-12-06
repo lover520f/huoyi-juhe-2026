@@ -10,7 +10,8 @@
 //    （与顶栏 ⚙ 设置重复），添加/取消挂载行都在。
 // 3. 挂载库：多库时切换条列全部库名；菜单「取消挂载当前库」
 //    真的从登记里去掉。
-// 4. 添加挂载库：选 .db 就登记，选别的格式不登记＋中文提示。
+// 4. 添加挂载库：选 .db 先出嗅探结论、确认才登记（2026-
+//    12-06 嗅探批新口径），选别的格式不登记＋中文提示。
 //
 // 等待一律走 _until（runAsync 放行真实文件 IO），不用
 // pumpAndSettle——本页刷新走真实文件读写，假时钟下等不到
@@ -21,6 +22,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/actress/actress_adapter_store.dart';
+import 'package:fqapp/actress/actress_db_kind.dart';
 import 'package:fqapp/actress/actress_local_db_page.dart';
 import 'package:fqapp/actress/mounted_library.dart';
 import 'package:path/path.dart' as path;
@@ -302,7 +304,14 @@ void main() {
   testWidgets('添加挂载库：选 .db 就登记，选别的格式不登记', (tester) async {
     final store = await prepareStore(tester);
     final picked = File(path.join(tmp.path, '新挂载.db'));
-    await tester.runAsync(() => picked.writeAsBytes([1]));
+    // 嗅探批后选库要先过文件头判定：夹具写真 SQLite 魔数
+    // 头（内容由假后端应答，与本文件其它用例同路）。
+    await tester.runAsync(
+      () => picked.writeAsBytes([
+        ...actressDbSqliteMagicBytes,
+        ...List<int>.filled(64, 0),
+      ]),
+    );
     var pickCalls = 0;
 
     await tester.pumpWidget(
@@ -319,8 +328,13 @@ void main() {
       () => find.byKey(const ValueKey('local-db-empty')).evaluate().isNotEmpty,
     );
 
-    // 空态钮添加：选 .db 登记上，页面切成该库的浏览器。
+    // 空态钮添加：选 .db 先出嗅探结论（假后端结构＝自家女
+    // 优库格式），点「挂载打开」才登记，页面切成该库的浏
+    // 览器（2026-12-06 嗅探批新口径）。
     await tester.tap(find.byKey(const ValueKey('local-db-mount-add')));
+    await _until(tester, () => find.text('挂载打开').evaluate().isNotEmpty);
+    expect(find.textContaining('女优库（自家格式）'), findsOneWidget);
+    await tester.tap(find.text('挂载打开'));
     await _until(
       tester,
       () =>
