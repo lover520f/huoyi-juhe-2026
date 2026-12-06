@@ -16,6 +16,7 @@ import '../models/playlet_comment.dart';
 import '../models/series_detail.dart';
 import '../services/api_client.dart';
 import '../services/backend_transport.dart';
+import '../services/drama_adult_channel.dart';
 import '../services/drama_channel_preferences.dart';
 import '../services/drama_feed_adult_mix.dart';
 import '../services/drama_mute_preferences.dart';
@@ -80,7 +81,13 @@ import 'package:fqapp/widgets/xp/xp_dialog.dart';
 ///
 /// Note: 频道映射与取证的完整理由 — 见
 /// .agents/notes/implemented/feature/2026-09-20-official-drama-tab.md
-enum DramaChannelSource { feed, history, shelf }
+enum DramaChannelSource { feed, history, shelf, adult }
+
+/// 「成人」频道的本地类型值：官方 `BookstoreTabType` 里没有这一档，
+/// 负数避开官方值域（2/4/8/16/18/24/30），只作频道身份与 SP 记忆用；
+/// 向服务端请求频道表时仍回落官方推荐类型（见 `_loadChannels`），
+/// 不把本地值报上去。
+const int kChannelAdultDrama = -7;
 
 class DramaChannel {
   final String label;
@@ -135,6 +142,16 @@ final dramaChannels = <DramaChannel>[
     tabIndex: HomeNotifier.tabs.indexOf('漫剧'),
     kind: 'manju',
     serverType: kChannelDynamicComic,
+  ),
+  // 本地频道（服务端表里没有）：成人短剧站的跨站混合推荐，数据源
+  // 见 `drama_adult_channel.dart`。在静态表里先占位，进不进频道条
+  // 由 `adultGatedChannels` 按池子决定（池子空整档摘掉）。
+  const DramaChannel(
+    label: '成人',
+    tabIndex: 0,
+    kind: 'video',
+    source: DramaChannelSource.adult,
+    serverType: kChannelAdultDrama,
   ),
   const DramaChannel(
     label: '最近',
@@ -240,6 +257,43 @@ List<DramaChannel> dedupeChannels(List<DramaChannel> channels) {
   return kept;
 }
 
+/// 「成人」档在频道条里的去留与位置（纯函数，可单测）。
+///
+/// [poolHasSites] = 成人短剧站池非空（见 `drama_adult_channel.dart`
+/// 的 `adultDramaPool`）。池子空 → 整档摘掉（不灰掉、不占位、
+/// 不露名）；池子非空且表里还没有这一档（服务端表路径）→ 插在
+/// 第一个本地频道（最近/收藏）之前，即标准条带里的漫剧之后；
+/// 表尾兜底追加。无变化时原样返回入参（调用方用 identical 判
+/// 是否需要重建）。
+List<DramaChannel> adultGatedChannels(
+  List<DramaChannel> channels,
+  bool poolHasSites,
+) {
+  final hasAdult = channels.any(
+    (channel) => channel.source == DramaChannelSource.adult,
+  );
+  if (!poolHasSites) {
+    if (!hasAdult) return channels;
+    return [
+      for (final channel in channels)
+        if (channel.source != DramaChannelSource.adult) channel,
+    ];
+  }
+  if (hasAdult) return channels;
+  final adult = dramaChannels.firstWhere(
+    (channel) => channel.source == DramaChannelSource.adult,
+  );
+  final out = channels.toList();
+  var insertAt = out.indexWhere(
+    (channel) =>
+        channel.source == DramaChannelSource.history ||
+        channel.source == DramaChannelSource.shelf,
+  );
+  if (insertAt < 0) insertAt = out.length;
+  out.insert(insertAt, adult);
+  return out;
+}
+
 /// 搜索行高度（首页 `fua` 的 51dp）：6dp 上留白 + 36dp 框体 + 9dp 下留白。
 /// 原先沿用 `ap4.xml` 的 38dp，上下只剩 1dp，频道标签几乎贴着搜索框。
 const _dramaSearchRowHeight = 51.0;
@@ -314,6 +368,7 @@ class DramaPage extends ConsumerStatefulWidget {
     this.seriesDetailLoader,
     this.seriesCommentLoader,
     this.adultMixLoader,
+    this.adultDramaLoader,
     this.bottomInset,
     this.active = true,
   });
@@ -351,6 +406,11 @@ class DramaPage extends ConsumerStatefulWidget {
   /// 推荐 feed 混入取数加载器（测试缝）。缺省走 [fetchAdultMix]
   /// （随机活站验活重挑）；测试传假条目，断言混入卡内联起播不断言真站。
   final Future<List<AdultMixEntry>> Function()? adultMixLoader;
+
+  /// 「成人」档混合推荐取数加载器（测试缝）。缺省走
+  /// [fetchAdultDramaMix]（池内随机活站跨站混合）；测试传假条目，
+  /// 断言格卡渲染与点开去向，不断言真站。
+  final Future<List<AdultDramaEntry>> Function()? adultDramaLoader;
 
   /// 底部避让间距（主界面悬浮液态玻璃底栏），null 时按 context 动态计算。
   final double? bottomInset;
@@ -504,6 +564,16 @@ class _DramaPageState extends ConsumerState<DramaPage>
   bool _adultMixLoading = false;
   bool _adultMixLoaded = false;
 
+  /// 「成人」档的跨站混合推荐（见 `drama_adult_channel.dart`）：只在
+  /// 切进这一档时取，进档/下拉刷新重挑；取不到时为空，格里给空态。
+  /// 格卡直接持有条目（不像 feed 混入要按 id 反查），点按走原站详情链。
+  List<AdultDramaEntry> _adultDramaEntries = const [];
+
+  /// 成人档取数的代次与状态（与混入同款代次丢弃规则）。
+  int _adultDramaGeneration = 0;
+  bool _adultDramaLoading = false;
+  bool _adultDramaLoaded = false;
+
   /// Downward overscroll on the first card, in logical pixels. Official
   /// `aq0.xml` shows 「下拉刷新内容」 (`@string/dhk`) while this is in flight.
   /// A notifier, because the hint follows the drag every frame: a page-wide
@@ -562,6 +632,9 @@ class _DramaPageState extends ConsumerState<DramaPage>
   @override
   void initState() {
     super.initState();
+    // 「成人」档先定去留再定落点：池子空时它不在表里，恢复下标
+    // 自然落回「推荐」。
+    _channels = adultGatedChannels(_channels, _adultPoolHasSites());
     // 频道必须在首帧前定下来：顶栏高亮、dock 肤色和首屏加载都读 `_current`。
     _channel = _restoredChannelIndex();
     // 重进页面时先把壳层的 dock 肤色对齐到当前频道（默认是推荐，黑）。
@@ -622,6 +695,10 @@ class _DramaPageState extends ConsumerState<DramaPage>
         }
       }
       if (mounted) unawaited(_loadAdultMix());
+      // 站表这时多半已加载完，成人档去留再算一遍（initState 那次
+      // 导入站可能还没进表）；落点直达成人档时顺带把首轮取数起掉。
+      if (mounted) _refreshAdultGate();
+      if (mounted) unawaited(_loadAdultDrama());
       if (mounted) unawaited(_loadChannels());
       if (mounted) _showGuide();
     });
@@ -696,7 +773,12 @@ class _DramaPageState extends ConsumerState<DramaPage>
                 // 官方 SeriesMallVM：tabType 传当前频道、lastTabType 传上次
                 // 选中的频道（SP last_tab_type，无值 -1），服务端据此算
                 // tab_index。当前频道在 initState 已按 SP 恢复，两者不是一回事。
-                tabType: current.serverType ?? kChannelVideoFeed,
+                // 「成人」是本地档（负数类型值），上报时回落官方推荐类型。
+                tabType:
+                    current.serverType == null ||
+                        current.serverType == kChannelAdultDrama
+                    ? kChannelVideoFeed
+                    : current.serverType!,
                 lastTabType: DramaChannelPreferences.lastType,
               ));
     } catch (_) {
@@ -714,6 +796,9 @@ class _DramaPageState extends ConsumerState<DramaPage>
           channel.serverType == kChannelVideoFeed && channel.label == '推荐',
     );
     if (mapped.length < 2 || !isSeriesmallStrip) return;
+    // 服务端表里没有「成人」档：按池子把本地档插回漫剧之后（池子空
+    // 则整表不带它）。下面的选中续接与默认下标都读 gated 表。
+    final gated = adultGatedChannels(mapped, _adultPoolHasSites());
     final previous = _channels.isEmpty ? null : _channels[_channel];
     // 频道换了之后下标可能越界。默认选中按三级取：tab_type 对等续接
     // （title 是服务端文案会变，类型才是频道的身份）→ label+source 兜底 →
@@ -721,25 +806,27 @@ class _DramaPageState extends ConsumerState<DramaPage>
     var index = -1;
     final previousType = previous?.serverType;
     if (previousType != null) {
-      index = mapped.indexWhere(
-        (channel) => channel.serverType == previousType,
-      );
+      index = gated.indexWhere((channel) => channel.serverType == previousType);
     }
     if (index < 0 && previous != null) {
-      index = mapped.indexWhere(
+      index = gated.indexWhere(
         (channel) =>
             channel.label == previous.label &&
             channel.source == previous.source,
       );
     }
     if (index < 0) {
+      // 服务端默认下标是对着服务端表（mapped）算的，成人档插进来后
+      // 位置会移：按实例对位回 gated 表，不直接拿数字套。
       final serverDefault = table.defaultIndex;
-      index = serverDefault >= 0 && serverDefault < mapped.length
+      final mappedIndex = serverDefault >= 0 && serverDefault < mapped.length
           ? serverDefault
           : 0;
+      index = gated.indexOf(mapped[mappedIndex]);
+      if (index < 0) index = 0;
     }
     setState(() {
-      _channels = List.unmodifiable(mapped);
+      _channels = List.unmodifiable(gated);
       _channel = index;
       _screenIndex = 0;
       // 换表 = 同一个下标对应的频道变了，旧快照（列数 / 是不是视频流 /
@@ -967,6 +1054,60 @@ class _DramaPageState extends ConsumerState<DramaPage>
     await openDramaSiteItem(context, entry.siteId, entry.siteItem);
   }
 
+  /// 成人短剧站池是否非空（这一档进不进频道条的判据）。
+  bool _adultPoolHasSites() => adultDramaPool().isNotEmpty;
+
+  /// 重算「成人」档的去留：站表（导入站启用态）在页面存活期间
+  /// 可能变，组表点（initState/首帧后/服务端表替换）各过一遍。
+  /// 无变化不重建；当前频道被摘掉时落回「推荐」，快照一并作废
+  /// （同一套换表规则，见 `_loadChannels` 的清快照注释）。
+  void _refreshAdultGate() {
+    if (!mounted) return;
+    final gated = adultGatedChannels(_channels, _adultPoolHasSites());
+    if (identical(gated, _channels)) return;
+    final current = _channels[_channel];
+    var index = gated.indexOf(current);
+    if (index < 0) index = 0;
+    setState(() {
+      _channels = List.unmodifiable(gated);
+      _channel = index;
+      _screenIndex = 0;
+      _channelSnapshots.clear();
+      _snapshotWidth = null;
+      _snapshotTextScale = null;
+    });
+    dramaLightPageNotifier.value = !_channels[_channel].playsInline;
+    if (_pages.hasClients) _pages.jumpToPage(0);
+  }
+
+  /// 「成人」档取数：只在当前正是这一档时取（其余频道 no-op）。
+  ///
+  /// `force` 为 false 时只取首轮（已取过/正在取都是 no-op）；下拉
+  /// 刷新传 `force: true` 重挑一轮（随机换站换片），在飞的旧一轮
+  /// 回来时按代次丢弃。取不到（池子空/全站失败）时列表为空，格里
+  /// 给中文空态，不转圈、不报错。
+  Future<void> _loadAdultDrama({bool force = false}) async {
+    if (_current.source != DramaChannelSource.adult) return;
+    if (_adultDramaLoading && !force) return;
+    if (_adultDramaLoaded && !force) return;
+    _adultDramaLoading = true;
+    final generation = ++_adultDramaGeneration;
+    final entries =
+        await (widget.adultDramaLoader?.call() ?? fetchAdultDramaMix());
+    if (!mounted || generation != _adultDramaGeneration) return;
+    setState(() {
+      _adultDramaLoading = false;
+      _adultDramaLoaded = true;
+      _adultDramaEntries = entries;
+    });
+  }
+
+  /// 成人档格卡点按：走原站详情页（与混入卡、分类页站卡同路，
+  /// 含成人站扣费与拦截），不走番茄详情/播放器。
+  Future<void> _openAdultDramaItem(AdultDramaEntry entry) async {
+    await openDramaSiteItem(context, entry.siteId, entry.siteItem);
+  }
+
   /// 记停留卡片作冷启动续接点：混入卡的合成 id 不记（番茄流里找不到它，
   /// 记了只会污染续接），保留上一部真短剧的记位。
   void _noteCurrentVid(MediaItem item) {
@@ -995,6 +1136,8 @@ class _DramaPageState extends ConsumerState<DramaPage>
     // 切到推荐频道时首轮混入取数（已取过/正在取/非推荐频道都是 no-op，
     // 换频道不重挑，只在打开与下拉刷新时重挑）。
     unawaited(_loadAdultMix());
+    // 切到「成人」档时首轮混合取数（同上：只取首轮，非本档 no-op）。
+    unawaited(_loadAdultDrama());
     // 换频道回第一集：**必须在这一帧之前**做完。`_pages` 是各 feed 频道共用的
     // controller，挪到帧后的话，feed→feed 切换会先按旧页码画一帧（旧频道停在
     // 第 N 集，新频道也就闪出第 N 集）再跳回第一集。
@@ -1774,6 +1917,16 @@ class _DramaPageState extends ConsumerState<DramaPage>
     if (channel.source == DramaChannelSource.feed) {
       return _feed(state, items);
     }
+    if (channel.source == DramaChannelSource.adult) {
+      // 落点直达本档时（冷启动恢复），首帧后把首轮取数起掉；
+      // 切频道进来走 `_selectChannel` 的同一条触发，这里只兜底。
+      if (!_adultDramaLoaded && !_adultDramaLoading) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_loadAdultDrama());
+        });
+      }
+      return _adultDramaGrid();
+    }
     return _LocalList(
       channel: channel,
       // 官方最近/收藏卡点击都直接进播放页续播，不经过详情页。
@@ -1963,6 +2116,78 @@ class _DramaPageState extends ConsumerState<DramaPage>
         ),
       ),
     );
+  }
+
+  /// 「成人」档的跨站混合格：与看剧/漫剧同款三列海报格、同款卡
+  /// （`_BrowseCard`），数据是各成人短剧站交错混合的一列（见
+  /// `drama_adult_channel.dart`），不读番茄订阅流。加载中给刷新态、
+  /// 全站取不到给中文空态；点卡走原站详情链（`openDramaSiteItem`），
+  /// 与混入卡、分类页站卡同路。
+  Widget _adultDramaGrid() {
+    if (_adultDramaEntries.isEmpty) {
+      if (_adultDramaLoading || !_adultDramaLoaded) {
+        return const _GridMessage(message: '正在刷新内容', showSpinner: true);
+      }
+      return const _GridMessage(
+        key: Key('drama_adult_grid.empty'),
+        message: '暂无内容',
+      );
+    }
+    final wide = isWindowsDesktop || MediaQuery.sizeOf(context).width >= 840;
+    final columns = wide ? dramaDesktopColumns(context) : 3;
+    final bottomInset = _effectiveBottomInset(context);
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onAdultGridScroll,
+      child: GridView.builder(
+        key: const Key('drama_adult_grid'),
+        padding: EdgeInsets.fromLTRB(
+          12,
+          MediaQuery.paddingOf(context).top + _topChromeHeight + 12,
+          12,
+          bottomInset + 20,
+        ),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 16,
+          // 与看剧格同款：海报约 5:7 + 片名两行 + 来源·备注副标题。
+          childAspectRatio: wide ? .58 : 0.47,
+        ),
+        itemCount: _adultDramaEntries.length,
+        itemBuilder: (context, index) {
+          final entry = _adultDramaEntries[index];
+          return _BrowseCard(
+            key: ValueKey('drama_adult_grid.${entry.item.id}'),
+            item: entry.item,
+            titleMaxLines: 2,
+            onTap: () => unawaited(_openAdultDramaItem(entry)),
+          );
+        },
+      ),
+    );
+  }
+
+  /// 成人档格的滚动：只留下拉刷新（同一套手势与提示），刷新 = 重挑
+  /// 一轮混合（随机换站换片）；没有订阅流可翻页，不接 loadMore。
+  bool _onAdultGridScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is OverscrollNotification && notification.overscroll < 0) {
+      _pullDistance.value = (_pullDistance.value - notification.overscroll)
+          .clamp(0, kDramaPullRefreshTrigger);
+      return false;
+    }
+    if (notification is ScrollUpdateNotification &&
+        _pullDistance.value > 0 &&
+        (notification.scrollDelta ?? 0) > 0) {
+      _pullDistance.value = (_pullDistance.value - notification.scrollDelta!)
+          .clamp(0, kDramaPullRefreshTrigger);
+    }
+    if (notification is ScrollEndNotification) {
+      final shouldRefresh = _pullDistance.value >= kDramaPullRefreshTrigger;
+      if (_pullDistance.value > 0) _pullDistance.value = 0;
+      if (shouldRefresh) unawaited(_loadAdultDrama(force: true));
+    }
+    return false;
   }
 
   /// 瀑布格的滚动：保留下拉刷新（同一套手势与提示），把 feed 的
