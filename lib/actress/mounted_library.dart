@@ -1186,7 +1186,7 @@ class MountedLibraryReader {
         return MountedOpenResult.failed(
           '这个数据库里没找到能认的视频列表：要有「标题」和「播放链接」'
           '两类字段的表才行'
-          '${knownTables.isEmpty ? '' : '（这个库里有这些表：${knownTables.join('、')}）'}',
+          '${knownTables.isEmpty ? '' : '。这个库里的表有：${knownTables.join('、')}'}',
         );
       }
       var useRowId = works.idColumn == null;
