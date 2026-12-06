@@ -29,6 +29,7 @@ import 'app_update_page.dart';
 import 'bytevc2_verify_page.dart';
 import 'cached_books_page.dart';
 import 'cached_dramas_page.dart';
+import 'hongguo_device_page.dart';
 import 'hongguo_login_page.dart';
 import 'library_backup_page.dart';
 import 'onekey_py_page.dart';
@@ -151,6 +152,15 @@ class SettingsPage extends StatelessWidget {
             onTap: (context, _) => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const HongguoLoginPage()),
+            ),
+          ),
+          SettingsItem(
+            icon: LucideIcons.smartphone,
+            title: '红果设备身份',
+            subtitle: '播放信息为空 / 被限流时检测与重置',
+            onTap: (context, _) => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const HongguoDevicePage()),
             ),
           ),
         ],

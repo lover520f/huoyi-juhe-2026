@@ -207,6 +207,9 @@ class KernelPlayerPage extends StatelessWidget {
         onSwitchToMdk: (episodeIndex, position) =>
             _replaceWith(context, episodeIndex, position, forceExo: false),
         onSourceFailed: onSourceFailed,
+        // 红果弹幕（运维三件批件二）：与 EXO 页同一份取数闭包，
+        // MPV 页内自研弹幕层消费；非红果入口为 null、不画入口。
+        danmakuFetcher: danmakuFetcher,
       );
       // 引擎外置第 1 步：安卓上 MPV 已外置成独立引擎包，进页前
       // 先过引擎门（对账＋跨包加载）；不可用时以八因文案提示并

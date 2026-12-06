@@ -36,13 +36,18 @@ import '../../models/playlet_comment.dart';
 /// ON_PROGRESS_UPDATE/PRE_REQUEST），测试用它断言调度时机。
 enum DanmakuRequestReason { initial, seek, progressRefill, prefetch }
 
-/// 一次弹幕取数请求的参数；series 与时长由页面侧的 fetch 实现补充。
+/// 一次弹幕取数请求的参数；series 由页面侧的 fetch 实现补充。
+/// [durationMs] 是调度器发出请求时、经 [DanmakuLoader] 的
+/// durationMsProvider 从播放页读到的本集真实时长（毫秒）；
+/// 0 = 播放页此刻还不知道（起播首批常见），fetch 实现只能在
+/// 这一页上用兜底值，知道后随后的每页都带真值。
 class DanmakuFetchRequest {
   const DanmakuFetchRequest({
     required this.vid,
     required this.startOffsetMs,
     required this.cursor,
     required this.reason,
+    this.durationMs = 0,
   });
 
   final String vid;
@@ -50,10 +55,25 @@ class DanmakuFetchRequest {
   final String cursor;
   final DanmakuRequestReason reason;
 
+  /// 本集真实时长（毫秒）；0 = 未知。由调度器在发出瞬间盖上，
+  /// 排队/重试的旧请求不带旧值（见 [DanmakuLoader._dispatch]）。
+  final int durationMs;
+
+  DanmakuFetchRequest withDurationMs(int value) {
+    if (value == durationMs) return this;
+    return DanmakuFetchRequest(
+      vid: vid,
+      startOffsetMs: startOffsetMs,
+      cursor: cursor,
+      reason: reason,
+      durationMs: value,
+    );
+  }
+
   @override
   String toString() =>
       'DanmakuFetchRequest($reason vid=$vid at=${startOffsetMs}ms '
-      'cursor=$cursor)';
+      'cursor=$cursor duration=${durationMs}ms)';
 }
 
 /// 一段已取数的媒体时间区间（毫秒，判定时按官方折算成秒粒度）。
@@ -72,7 +92,13 @@ class _CoveredSpan {
 // Note: 历史进度补数、取消过期重试、时间轴上限 — 见
 // .agents/notes/implemented/bug-fix/2026-09-27-danmaku-resume-retry-cap.md
 class DanmakuLoader {
-  DanmakuLoader({required this.fetch, this.onLoad});
+  DanmakuLoader({required this.fetch, this.onLoad, this.durationMsProvider});
+
+  /// 播放页的本集真实时长供给（毫秒）：发出每页请求前现读，
+  /// 盖进 [DanmakuFetchRequest.durationMs]。起播瞬间播放器还没
+  /// 吐出时长时读到 0/负值，请求按「未知」发；后续页自动带真
+  /// 值。为空时请求恒为未知（旧行为，测试夹具不传即是）。
+  final int Function()? durationMsProvider;
 
   /// 官方重试预算初值（`DanmakuRequestHelper` 的 `n`，静态配置 `s`=8）。
   static const _maxRetries = 8;
@@ -309,6 +335,14 @@ class DanmakuLoader {
   Future<void> _dispatch(DanmakuFetchRequest request) async {
     if (_disposed || !_enabled) return;
     _cancelRetry();
+    // 发出瞬间现读播放页的本集时长盖进请求：排队/重试期间
+    // 时长可能刚到，旧请求不许带旧值；读不到（<=0）保持
+    // 未知 0，由 fetch 实现决定这一页的兜底。
+    final provider = durationMsProvider;
+    if (provider != null) {
+      final known = provider();
+      if (known > 0) request = request.withDurationMs(known);
+    }
     final generation = _generation;
     final epoch = _epoch;
     _fetching = true;

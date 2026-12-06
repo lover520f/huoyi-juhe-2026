@@ -172,6 +172,17 @@ class _FakeTransport implements HongguoAccountTransport {
       ),
     );
   }
+
+  int unreserveCalls = 0;
+
+  @override
+  Future<void> unreserve(
+    HongguoAccountSession session,
+    String seriesId,
+  ) async {
+    unreserveCalls++;
+    upcoming.removeWhere((e) => e.seriesId == seriesId);
+  }
 }
 
 HongguoAccountService _service(_FakeTransport transport) =>
@@ -336,6 +347,27 @@ void main() {
     expect(
       await service.reserveSeries('3001', upcoming: true),
       contains('已在当前账号的预约列表中'),
+    );
+  });
+
+  test('取消预约与预约对称：约后可取消，取消后列表里没有', () async {
+    final transport = _FakeTransport();
+    final service = _service(transport);
+    addTearDown(service.dispose);
+    await service.init();
+    await service.sendCode(number: '13800138000');
+    await service.verifyCode('123456');
+
+    await service.reserveSeries('3001', upcoming: true);
+    expect(service.isReserved('3001'), isTrue);
+
+    final message = await service.cancelReservation('3001');
+    expect(message, '已取消预约');
+    expect(transport.unreserveCalls, 1);
+    expect(service.isReserved('3001'), isFalse);
+    expect(
+      await service.cancelReservation('3001'),
+      contains('不在当前账号的预约列表中'),
     );
   });
 

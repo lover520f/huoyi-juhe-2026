@@ -62,6 +62,10 @@ class HongguoFallback {
   /// 测试用：清掉跨用例的匹配缓存。
   static void clearSeriesCacheForTests() => _series.clear();
 
+  /// 清掉剧目匹配缓存（设备身份重置时连带清预取/匹配缓存用，
+  /// 与测试清理同一动作）。
+  static void clearSeriesCache() => _series.clear();
+
   /// 兜一集。兜不到返回 null，调用方按「没覆盖」如实提示。
   Future<EpisodeSource?> resolve({
     required String seriesTitle,

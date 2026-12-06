@@ -565,7 +565,8 @@ class DramaPlaySourceCache {
     _pending.remove(key);
   }
 
-  /// 仅测试用：清空本实例的表。
+  /// 清空本实例的表：测试复位与红果设备身份重置（清预取缓存）
+  /// 共用。
   void clear() {
     _ready.clear();
     _pending.clear();

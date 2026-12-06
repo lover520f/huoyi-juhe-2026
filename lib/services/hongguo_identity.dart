@@ -28,6 +28,11 @@
 /// 4. 落盘只存匿名身份本体 + 日期戳 + IP 戳 + 轮次 + 被拒标记，
 ///    走 SharedPreferences 普通存储（不是凭据，不进安全存储；
 ///    账号会话的存储口径与此无关、互不读写）。
+/// 5. 用户手动重置（运维三件批，2026-12-05）：设置页可一键重置
+///    ——重置纪元 +1 并清落盘身份，派生种子随纪元换根，下一次
+///    校验按新纪元派生一套全新身份、建立后照旧钉死复用。这是
+///    上面三种自动触发之外唯一的用户触发换身份入口，治「播放
+///    信息为空 / 200 但 0 字节」这类被服务端限流的情形。
 library;
 
 import 'dart:async';
@@ -293,6 +298,7 @@ class HongguoAnonIdentity {
     required this.dateStamp,
     required this.ipStamp,
     required this.generation,
+    this.resetEpoch = 0,
     this.profile = HongguoDeviceProfile.current,
   });
 
@@ -308,6 +314,11 @@ class HongguoAnonIdentity {
   /// 同日同 IP 内被拒后的轮次：0 起，被拒一次 +1。
   final int generation;
 
+  /// 用户手动重置的纪元：设置页每重置一次 +1，派生种子随之换根，
+  /// 保证重置后拿到的是一套全新身份而不是把旧的又派生回来。
+  /// 0 = 从未重置过（种子与旧版逐字一致，老用户身份不无故变）。
+  final int resetEpoch;
+
   final HongguoDeviceProfile profile;
 
   String get cdid => deviceId;
@@ -318,6 +329,7 @@ class HongguoAnonIdentity {
     'dateStamp': dateStamp,
     'ipStamp': ipStamp,
     'generation': generation,
+    'resetEpoch': resetEpoch,
     // 派生时的机型底一并落盘：复用校验要比对底有没有变（真机
     // 型号补达后底变了就得按新底重派生），且复用身份的 query
     // 档案必须与派生时同源。
@@ -348,6 +360,9 @@ class HongguoAnonIdentity {
       generation: json['generation'] is num
           ? (json['generation'] as num).toInt()
           : 0,
+      resetEpoch: json['resetEpoch'] is num
+          ? (json['resetEpoch'] as num).toInt()
+          : 0,
       profile: profile,
     );
   }
@@ -369,14 +384,20 @@ class HongguoIdentityDeriver {
     required String ip,
     required String dateStamp,
     required int generation,
+    int resetEpoch = 0,
   }) {
-    return 'hg-anon-v1|${profile.brand}|${profile.model}|$ip|$dateStamp|$generation';
+    final base =
+        'hg-anon-v1|${profile.brand}|${profile.model}|$ip|$dateStamp|$generation';
+    // 纪元 0 不掺种子：与重置功能上线前的派生逐字一致，老用户
+    // 当前这套身份不会因为升级无故换掉。纪元 >0 才换根。
+    return resetEpoch > 0 ? '$base|r$resetEpoch' : base;
   }
 
   HongguoAnonIdentity derive({
     required String ip,
     required String dateStamp,
     required int generation,
+    int resetEpoch = 0,
     HongguoDeviceProfile profile = HongguoDeviceProfile.current,
   }) {
     final seed = seedFor(
@@ -384,6 +405,7 @@ class HongguoIdentityDeriver {
       ip: ip,
       dateStamp: dateStamp,
       generation: generation,
+      resetEpoch: resetEpoch,
     );
     return HongguoAnonIdentity(
       deviceId: _idFromSeed('$seed|device'),
@@ -391,6 +413,7 @@ class HongguoIdentityDeriver {
       dateStamp: dateStamp,
       ipStamp: ip,
       generation: generation,
+      resetEpoch: resetEpoch,
       profile: profile,
     );
   }
@@ -416,12 +439,22 @@ abstract interface class HongguoIdentityStore {
   Future<bool> readRejected();
 
   Future<void> write(HongguoAnonIdentity identity, {required bool rejected});
+
+  /// 用户手动重置的纪元（独立于身份本体存：身份清掉后纪元必须
+  /// 留着，否则下一次派生又回到纪元 0 的旧身份，重置等于白做）。
+  Future<int> readResetEpoch();
+
+  Future<void> writeResetEpoch(int epoch);
+
+  /// 清掉身份本体与被拒标记（纪元不动）。
+  Future<void> clearIdentity();
 }
 
 class SharedPreferencesHongguoIdentityStore
     implements HongguoIdentityStore {
   static const _identityKey = 'hongguo_anon_identity_v1';
   static const _rejectedKey = 'hongguo_anon_identity_rejected_v1';
+  static const _resetEpochKey = 'hongguo_anon_identity_reset_epoch_v1';
 
   @override
   Future<HongguoAnonIdentity?> read() async {
@@ -453,11 +486,31 @@ class SharedPreferencesHongguoIdentityStore
     await prefs.setString(_identityKey, jsonEncode(identity.toJson()));
     await prefs.setBool(_rejectedKey, rejected);
   }
+
+  @override
+  Future<int> readResetEpoch() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_resetEpochKey) ?? 0;
+  }
+
+  @override
+  Future<void> writeResetEpoch(int epoch) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_resetEpochKey, epoch);
+  }
+
+  @override
+  Future<void> clearIdentity() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_identityKey);
+    await prefs.remove(_rejectedKey);
+  }
 }
 
 class MemoryHongguoIdentityStore implements HongguoIdentityStore {
   HongguoAnonIdentity? stored;
   bool rejected = false;
+  int resetEpoch = 0;
   int writeCount = 0;
 
   @override
@@ -474,6 +527,20 @@ class MemoryHongguoIdentityStore implements HongguoIdentityStore {
     stored = identity;
     this.rejected = rejected;
     writeCount++;
+  }
+
+  @override
+  Future<int> readResetEpoch() async => resetEpoch;
+
+  @override
+  Future<void> writeResetEpoch(int epoch) async {
+    resetEpoch = epoch;
+  }
+
+  @override
+  Future<void> clearIdentity() async {
+    stored = null;
+    rejected = false;
   }
 }
 
@@ -556,6 +623,14 @@ class HongguoIdentityService {
   HongguoAnonIdentity? _snapshot;
   Future<HongguoAnonIdentity>? _ensuring;
 
+  /// 手动重置纪元的进程内缓存：[ensureCurrent] 每次从落盘同步，
+  /// [resetIdentity] 推进后立即更新；[snapshot] 的临时派生用它，
+  /// 保证重置后连临时身份都是新纪元的。
+  int _resetEpoch = 0;
+
+  /// 当前重置纪元（0 = 从未手动重置过）。
+  int get resetEpoch => _resetEpoch;
+
   static String dateStampOf(DateTime time) {
     final month = time.month.toString().padLeft(2, '0');
     final day = time.day.toString().padLeft(2, '0');
@@ -581,6 +656,7 @@ class HongguoIdentityService {
       ip: unknownIp,
       dateStamp: dateStampOf(_clock()),
       generation: 0,
+      resetEpoch: _resetEpoch,
       profile: activeProfile,
     );
     // 临时身份不进快照：等 ensureCurrent 校准后才定格。
@@ -603,12 +679,15 @@ class HongguoIdentityService {
     final today = dateStampOf(_clock());
     HongguoAnonIdentity? stored;
     var rejected = false;
+    var epoch = _resetEpoch;
     try {
       stored = await _store.read();
       rejected = await _store.readRejected();
+      epoch = await _store.readResetEpoch();
     } catch (_) {
       stored = null;
     }
+    _resetEpoch = epoch;
     final ip = await _probeIp();
     final deriver = const HongguoIdentityDeriver();
     final basis = activeProfile;
@@ -625,17 +704,21 @@ class HongguoIdentityService {
       final basisChanged =
           stored.profile.brand != basis.brand ||
           stored.profile.model != basis.model;
-      if (sameDay && !ipChanged && !rejected && !basisChanged) {
+      // 落盘身份的纪元落后于当前纪元 = 用户重置过：旧身份作废，
+      // 按新纪元重派生（轮次从 0 起），这是重置真正生效的落点。
+      final epochChanged = stored.resetEpoch != epoch;
+      if (sameDay && !ipChanged && !rejected && !basisChanged && !epochChanged) {
         _snapshot = stored;
         return stored;
       }
       final next = deriver.derive(
         ip: ip,
         dateStamp: today,
-        // 同日同网同底被拒：轮次 +1；跨天/换网/换底：从 0 起。
-        generation: (sameDay && !ipChanged && !basisChanged)
+        // 同日同网同底被拒：轮次 +1；跨天/换网/换底/重置：从 0 起。
+        generation: (sameDay && !ipChanged && !basisChanged && !epochChanged)
             ? stored.generation + 1
             : 0,
+        resetEpoch: epoch,
         profile: basis,
       );
       await _persist(next, rejected: false);
@@ -646,10 +729,46 @@ class HongguoIdentityService {
       ip: ip,
       dateStamp: today,
       generation: 0,
+      resetEpoch: epoch,
       profile: basis,
     );
     await _persist(fresh, rejected: false);
     return fresh;
+  }
+
+  /// 用户手动重置（设置页「重置设备身份」）：纪元 +1 并清掉落盘
+  /// 身份与被拒标记、丢掉进程内快照。下一次 [ensureCurrent]（即
+  /// 下一次打开红果内容/播放时）按新纪元派生一套全新身份并钉死
+  /// 复用——只建立一次，不自动连环换号。已经定格在旧身份上的
+  /// 在播客户端不受影响（播放途中不换，与全链口径一致）。
+  ///
+  /// 落盘失败不抛错：进程内纪元与快照照样推进，本次运行内重置
+  /// 有效；只是下次冷启动可能退回旧纪元（存储都写不进时没有更
+  /// 好的办法，与 _persist 的容忍口径一致）。
+  Future<void> resetIdentity() async {
+    final running = _ensuring;
+    if (running != null) {
+      try {
+        await running;
+      } catch (_) {
+        // 在飞校验失败不挡重置：它写的还是旧纪元身份，下面清掉。
+      }
+    }
+    var epoch = _resetEpoch;
+    try {
+      epoch = await _store.readResetEpoch();
+    } catch (_) {
+      // 读不到落盘纪元就以进程内缓存为准。
+    }
+    final next = epoch + 1;
+    try {
+      await _store.writeResetEpoch(next);
+      await _store.clearIdentity();
+    } catch (_) {
+      // 见方法注释：进程内照样推进。
+    }
+    _resetEpoch = next;
+    _snapshot = null;
   }
 
   Future<void> _persist(
