@@ -31,8 +31,8 @@
 # and plugin evaluation fails at runtime even though the build
 # succeeds. The methods live on the Companion object, so keep both
 # the outer class and the Companion class whole.
--keep class com.fanrenxiuxianguanyingchuan.QuickJSBridge { *; }
--keep class com.fanrenxiuxianguanyingchuan.QuickJSBridge$Companion { *; }
+-keep class com.fanren.yingshi.QuickJSBridge { *; }
+-keep class com.fanren.yingshi.QuickJSBridge$Companion { *; }
 
 # --- generic JNI safety net ---------------------------------------------
 # Keeps the class and method name of every native method, which is what the
@@ -45,11 +45,11 @@
 # These are referenced directly so R8 keeps them alive, but their channel
 # handlers are wired at runtime. Keeping the names makes stack traces and
 # channel diagnostics readable after obfuscation.
--keep class com.fanrenxiuxianguanyingchuan.MainActivity { *; }
--keep class com.fanrenxiuxianguanyingchuan.NativePlayerPlugin { *; }
--keep class com.fanrenxiuxianguanyingchuan.ReaderDevicePlugin { *; }
--keep class com.fanrenxiuxianguanyingchuan.NativeVideoOutput { *; }
--keep class com.fanrenxiuxianguanyingchuan.ReaderBrightnessSession { *; }
+-keep class com.fanren.yingshi.MainActivity { *; }
+-keep class com.fanren.yingshi.NativePlayerPlugin { *; }
+-keep class com.fanren.yingshi.ReaderDevicePlugin { *; }
+-keep class com.fanren.yingshi.NativeVideoOutput { *; }
+-keep class com.fanren.yingshi.ReaderBrightnessSession { *; }
 
 # --- Flutter embedding ---------------------------------------------------
 # The embedding is reached from the generated registrant and from native code

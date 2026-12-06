@@ -51,6 +51,20 @@ void main() {
     );
   });
 
+  test('JS 结果解析：引擎错误原文不进异常文案，只留中文', () {
+    Object? caught;
+    try {
+      parseJsEvalResult(
+        '{"ok":false,"error":"ReferenceError: foo is not defined"}',
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught, isA<StateError>());
+    expect(caught.toString(), isNot(contains('ReferenceError')));
+    expect(caught.toString(), contains('JS 蜘蛛执行失败'));
+  });
+
   test('JS 驱动脚本：不支持的操作抛错', () {
     expect(
       () => buildJsDriverScript(script: '', operation: 'bogus'),

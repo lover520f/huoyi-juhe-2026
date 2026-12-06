@@ -100,7 +100,10 @@ Map<String, dynamic> parseJsEvalResult(String raw) {
     throw StateError('JS 引擎返回格式错误');
   }
   if (decoded['ok'] != true) {
-    throw StateError('JS 蜘蛛执行失败：${decoded['error'] ?? '未知错误'}');
+    // 引擎错误原文（JS 异常文本、JNI 失败长句）多为英文，只进日志；
+    // 抛给界面的只留固定中文，与海阔错误净化同一口径。
+    debugPrint('JS eval 失败原文：${decoded['error'] ?? '未知错误'}');
+    throw StateError('JS 蜘蛛执行失败，请稍后重试');
   }
   final result = decoded['result'];
   if (result is String) {
@@ -179,11 +182,13 @@ class JsBridge {
         throw StateError('JS 引擎返回格式错误');
       }
       if (decoded['ok'] != true) {
-        throw StateError('JS 执行失败：${decoded['error'] ?? '未知错误'}');
+        debugPrint('JS eval 失败原文：${decoded['error'] ?? '未知错误'}');
+        throw StateError('JS 执行失败，请稍后重试');
       }
       return decoded['result'];
     } on PlatformException catch (error) {
-      throw StateError('JS 执行失败：${error.message ?? error.code}');
+      debugPrint('QuickJS 桥调用失败：$error');
+      throw StateError('JS 执行失败，请稍后重试');
     }
   }
 
@@ -218,7 +223,8 @@ class JsBridge {
       }).timeout(Duration(seconds: timeoutMs ~/ 1000 + 10));
       return parseJsEvalResult(raw ?? '{}');
     } on PlatformException catch (error) {
-      throw StateError('JS 蜘蛛执行失败：${error.message ?? error.code}');
+      debugPrint('QuickJS 桥调用失败：$error');
+      throw StateError('JS 蜘蛛执行失败，请稍后重试');
     }
   }
 }

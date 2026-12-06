@@ -184,13 +184,17 @@ static char *jni_pd(const char *arg) {
 }
 
 /* JNI 绑定名必须与宿主 App 的桥类全名一致：本 App 的桥类是
-   com.fanrenxiuxianguanyingchuan.QuickJSBridge（见 android 侧
-   QuickJSBridge.kt）。此前这里沿用上游 fqapp 的 com.fqapp.fqapp
-   包名，符号与 FindClass 都对不上：nativeEval 一调就
-   UnsatisfiedLinkError，eval 全灭（插件 probe 与 JS 蜘蛛同桥
-   同病），status 又只看 .so 能否加载、照样报可用，故障被掩盖。 */
+   com.fanren.yingshi.QuickJSBridge（见 android 侧
+   QuickJSBridge.kt，applicationId 同为 com.fanren.yingshi）。
+   这里先后写过上游 fqapp 的 com.fqapp.fqapp 与旧壳的
+   com.fanrenxiuxianguanyingchuan 两个包名，符号与 FindClass
+   都对不上：nativeEval 一调就 UnsatisfiedLinkError，eval 全灭
+   （插件 probe 与 JS 蜘蛛同桥同病），status 又只看 .so 能否
+   加载、照样报可用，故障被掩盖。包名再变时三处必须同改：
+   本文件的符号与 FindClass、proguard-rules.pro 的 keep、
+   test/native_quickjs_jni_test.cjs 的宿主复现（CI 真跑验绑）。 */
 JNIEXPORT jstring JNICALL
-Java_com_fanrenxiuxianguanyingchuan_QuickJSBridge_nativeEval(JNIEnv *env, jclass clazz, jstring script, jint timeoutMs) {
+Java_com_fanren_yingshi_QuickJSBridge_nativeEval(JNIEnv *env, jclass clazz, jstring script, jint timeoutMs) {
     /* 加固（不是本次闪退根因）：下面的懒初始化原本无锁，冷启动
        头两个 eval 并发到达时会同时写全局桥类/方法 ID。加一把
        静态互斥锁只锁初始化块；块内只有 FindClass/GetStaticMethodID
@@ -198,7 +202,7 @@ Java_com_fanrenxiuxianguanyingchuan_QuickJSBridge_nativeEval(JNIEnv *env, jclass
     static pthread_mutex_t init_mutex = PTHREAD_MUTEX_INITIALIZER;
     pthread_mutex_lock(&init_mutex);
     if ((*env)->GetJavaVM(env, &g_vm) == 0 && g_bridge_class == NULL) {
-        jclass local = (*env)->FindClass(env, "com/fanrenxiuxianguanyingchuan/QuickJSBridge");
+        jclass local = (*env)->FindClass(env, "com/fanren/yingshi/QuickJSBridge");
         if (local) {
             g_bridge_class = (jclass)(*env)->NewGlobalRef(env, local);
             (*env)->DeleteLocalRef(env, local);
