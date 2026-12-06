@@ -28,6 +28,7 @@ import '../services/film_detail_fill.dart';
 import '../services/library_store.dart';
 import '../services/native_player.dart' show NativePlayer;
 import '../services/player_history.dart';
+import '../services/player_preferences.dart';
 import '../services/shelf_store.dart';
 import '../services/watched_episodes.dart' show WatchedEpisodes, watchedIndexes;
 import '../widgets/home/home_design.dart';
@@ -1015,7 +1016,84 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
     _play(_currentIndex, fromInlineFullscreen: true);
   }
 
-  void _play(int index, {bool fromInlineFullscreen = false}) {
+  /// 「刷剧」胶囊（档2 批，照 DS 口径）：内联会话先走与全屏钮同
+  /// 一条交接（存档＋销毁内联播放器），再推整页播放器并直接进
+  /// 刷剧形态；整页退回来后同样按历史进度恢复内联舞台续播（走
+  /// [_play] 的 fromInlineFullscreen 回程）。委托形态（选集/单集
+  /// 回调在外）不走这条——胶囊在那些形态下不出现。
+  Future<void> _openBinge() async {
+    if (!_playable || _episodes.isEmpty) return;
+    final target = _currentIndex.clamp(0, _episodes.length - 1);
+    if (_episodes[target].disabled) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('该剧集暂不可播放')));
+      return;
+    }
+    await _inlinePlayerKey.currentState?.disposePlayerForHandoff();
+    if (!mounted) return;
+    _play(target, fromInlineFullscreen: true, binge: true);
+  }
+
+  /// 刷剧胶囊的显隐（照 DS 三守卫＋本地委托形态门）：总开关开、
+  /// 多集可播、本页自己推整页播放器（无外委托）才出现。
+  bool get _showBingeCapsule =>
+      _isFilmSite &&
+      widget.inlineVideoPlayback &&
+      widget.onPlaySelection == null &&
+      widget.onPlayEpisode == null &&
+      _episodes.length > 1 &&
+      _playable &&
+      PlayerPreferences.bingeEnabled.value;
+
+  Widget _bingeCapsule() => ValueListenableBuilder<bool>(
+    valueListenable: PlayerPreferences.bingeEnabled,
+    builder: (context, enabled, _) {
+      if (!enabled || !_showBingeCapsule) return const SizedBox.shrink();
+      return ColoredBox(
+        color: Colors.black,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Material(
+              color: const Color(0xE6D81B60),
+              shape: const StadiumBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: const ValueKey('series-detail-binge-capsule'),
+                onTap: () => unawaited(_openBinge()),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.smart_display_outlined,
+                        color: Colors.white,
+                        size: 17,
+                      ),
+                      SizedBox(width: 6),
+                      Text(
+                        '刷剧',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
+  void _play(int index, {bool fromInlineFullscreen = false, bool binge = false}) {
     if (_episodes.isEmpty) return;
     final target = index.clamp(0, _episodes.length - 1);
     if (_episodes[target].disabled) {
@@ -1050,6 +1128,9 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
           // 播放不带这两个标记，仍是整页播放语义。
           openFullScreen: fromInlineFullscreen,
           popOnFullscreenExit: fromInlineFullscreen,
+          // 刷剧胶囊进页（档2 批）：整页起来就是刷剧形态（还要过
+          // 总开关，判据在播放页内）。
+          startInBinge: binge,
         ),
       ),
     );
@@ -1154,6 +1235,10 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                   // 下面的详情内容（魔蚁详情 / 剧照 / 推荐）可以上下滑。
                   if (_isFilmSite && widget.inlineVideoPlayback)
                     _pinnedFilmPlayer(),
+                  // 刷剧胶囊（档2 批）：钉顶播放器正下方，显隐走
+                  // _showBingeCapsule（总开关＋多集＋无外委托）。
+                  if (_isFilmSite && widget.inlineVideoPlayback)
+                    _bingeCapsule(),
                   Expanded(
                     child: CustomScrollView(
                       key: const ValueKey('series-detail-content'),

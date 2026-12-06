@@ -22,6 +22,7 @@ import '../services/player_kernel.dart';
 import '../services/player_panel_preferences.dart';
 import '../services/player_preferences.dart';
 import '../services/player_tracks.dart';
+import '../widgets/player/binge_chrome_layer.dart';
 import '../widgets/player/unified_chrome_spec.dart';
 
 import 'package:fqapp/widgets/xp/xp_dialog.dart';
@@ -65,6 +66,7 @@ class MpvPlayerPage extends StatefulWidget {
     this.historyStore,
     this.store,
     this.shortSeries = false,
+    this.startInBinge = false,
     required this.onFallbackToExo,
     this.onSwitchToMdk,
     this.onSourceFailed,
@@ -81,6 +83,10 @@ class MpvPlayerPage extends StatefulWidget {
   final ReaderStore? historyStore;
   final DramaDownloadStore? store;
   final bool shortSeries;
+
+  /// 进页即刷剧（档2 批）：门面透传，还要过总开关才生效（判据
+  /// 与三核共用 [bingeStartActive]）；页内可经「更多」菜单进出。
+  final bool startInBinge;
 
   /// 切回 EXO：参数为当前集下标与当前播放位置，门面据此以全量
   /// 原始参数重建 PlayerPage 替换本页。
@@ -132,6 +138,12 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
   PlayerDisplayMode _displayMode = PlayerDisplayMode.zoom;
   double _rate = 1.0;
   bool _controlsVisible = true;
+
+  /// 刷剧形态（档2 批）：进页由 [MpvPlayerPage.startInBinge]＋总
+  /// 开关决定，页内经「更多」菜单进出；形态内控制层换共用刷剧
+  /// 皮肤常显，竖滑切集走共用判定 [bingeSwipeDecision]。
+  bool _bingeMode = false;
+  double _bingeDragDistance = 0;
   Map<String, dynamic>? _saved;
   double _watchedSeconds = 0;
   DateTime? _lastProgressTick;
@@ -144,6 +156,13 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
     _index = widget.eps.isEmpty
         ? 0
         : widget.startIndex.clamp(0, widget.eps.length - 1);
+    _bingeMode =
+        widget.eps.length > 1 &&
+        bingeStartActive(
+          startInBinge: widget.startInBinge,
+          switchOn: PlayerPreferences.bingeEnabled.value,
+        );
+    unawaited(PlayerPreferences.loadBingeEnabled());
     _sources = EpisodeSourceCache(
       loader: (episode) async => EpisodeSource.fromResponse(
         await (widget.contentLoader?.call(episode) ??
@@ -306,6 +325,7 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
         _loading = false;
       });
       _pokeControls();
+      _prefetchNextSource(index);
     } catch (error, stack) {
       AppLog.w('mpv', 'MPV 起播失败', error: error, stack: stack);
       if (_disposed || generation != _loadGeneration) return;
@@ -316,6 +336,21 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
         _errorSuggestsExo = true;
       });
     }
+  }
+
+  /// 下一集地址预取（档2 批，仅刷剧形态）：竖滑/连播切集时不等
+  /// 现取地址。走 EpisodeSourceCache 既有 prefetch（与 EXO 页同
+  /// 源机制），只预取紧挨着的下一集；普通形态不发，保持既有行为。
+  void _prefetchNextSource(int index) {
+    if (!_bingeMode) return;
+    final next = index + 1;
+    if (next < 0 || next >= widget.eps.length) return;
+    unawaited(
+      _sources.prefetch(
+        widget.eps[next],
+        stillWanted: () => !_disposed && _index == index,
+      ),
+    );
   }
 
   /// 失败逐出：页内取址缓存与页外解析缓存（站源）一起逐出本集，
@@ -518,6 +553,8 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
   void _pokeControls() {
     if (!_controlsVisible) setState(() => _controlsVisible = true);
     _hideTimer?.cancel();
+    // 刷剧形态控制层常显（DS 口径）：不排自动隐藏。
+    if (_bingeMode) return;
     _hideTimer = Timer(UnifiedChromeSpec.controlsHideDelay, () {
       if (!_disposed && _playing && _errorText == null) {
         setState(() => _controlsVisible = false);
@@ -526,8 +563,38 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
   }
 
   void _toggleControls() {
+    // 刷剧形态单击切播放（皮肤常显，没有「叫回控件」一说）。
+    if (_bingeMode) {
+      unawaited(_togglePlay());
+      return;
+    }
     setState(() => _controlsVisible = !_controlsVisible);
     if (_controlsVisible) _pokeControls();
+  }
+
+  /// 进出刷剧（档2 批）：进刷剧先把控制亮住（皮肤常显）；退刷剧
+  /// 回普通形态并按原计时收起控制。
+  void _setBingeMode(bool active) {
+    if (_bingeMode == active) return;
+    setState(() => _bingeMode = active);
+    _pokeControls();
+  }
+
+  /// 刷剧竖滑切集（档2 批）：判定走三核共用 [bingeSwipeDecision]，
+  /// 切集走本页既有 [_loadEpisode]（进度先落盘、续播判定同源）。
+  void _onBingeDragEnd(DragEndDetails details) {
+    final decision = bingeSwipeDecision(
+      velocity: details.primaryVelocity ?? 0,
+      totalDistance: _bingeDragDistance,
+      index: _index,
+      episodeCount: widget.eps.length,
+    );
+    _bingeDragDistance = 0;
+    if (decision == BingeSwipe.next) {
+      unawaited(_loadEpisode(_index + 1));
+    } else if (decision == BingeSwipe.previous) {
+      unawaited(_loadEpisode(_index - 1));
+    }
   }
 
   Future<void> _togglePlay() async {
@@ -734,6 +801,18 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
       backgroundColor: Colors.black,
       body: GestureDetector(
         onTap: _toggleControls,
+        // 刷剧形态才挂竖滑识别器（普通形态本页没有竖直手势，不动
+        // 既有行为）；累积拖距＋收尾速度一起喂共用判定。
+        onVerticalDragStart: _bingeMode
+            ? (_) => _bingeDragDistance = 0
+            : null,
+        onVerticalDragUpdate: _bingeMode
+            ? (details) => _bingeDragDistance += details.primaryDelta ?? 0
+            : null,
+        onVerticalDragEnd: _bingeMode ? _onBingeDragEnd : null,
+        onVerticalDragCancel: _bingeMode
+            ? () => _bingeDragDistance = 0
+            : null,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -772,7 +851,28 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
                   ],
                 ),
               ),
-            if (_controlsVisible && _errorText == null) ...[
+            if (_bingeMode && _errorText == null)
+              BingeChromeLayer(
+                title: widget.title,
+                episodeLabel: episodeLabel,
+                episodeCount: widget.eps.length,
+                position: _position,
+                duration: _duration,
+                playing: _playing,
+                onBack: () => Navigator.of(context).maybePop(),
+                onTogglePlay: () => unawaited(_togglePlay()),
+                onSeekChanged: (target) =>
+                    setState(() => _position = target),
+                onSeeked: (target) {
+                  unawaited(_player?.seek(target));
+                  _pokeControls();
+                },
+                onOpenEpisodes: () => unawaited(_showEpisodeSheet()),
+                onExitBinge: () => _setBingeMode(false),
+                rateLabel: '${_rate}x',
+                onCycleRate: _cycleRate,
+              )
+            else if (_controlsVisible && _errorText == null) ...[
               _buildTopBar(episodeLabel),
               _buildBottomBar(),
             ],
@@ -1028,6 +1128,15 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
                         unawaited(_showEpisodeSheet());
                       } else if (value == 'display') {
                         _cycleDisplayMode();
+                      } else if (value == 'binge') {
+                        _setBingeMode(true);
+                      } else if (value == 'bingeSwitch') {
+                        unawaited(
+                          PlayerPreferences.setBingeEnabled(
+                            !PlayerPreferences.bingeEnabled.value,
+                          ),
+                        );
+                        setState(() {});
                       }
                     },
                     itemBuilder: (context) => [
@@ -1039,6 +1148,21 @@ class _MpvPlayerPageState extends State<MpvPlayerPage>
                       const PopupMenuItem(
                         value: 'kernel',
                         child: Text('播放器内核'),
+                      ),
+                      // 刷剧入口（档2 批）：总开关开着＋多集才摆行，
+                      // 与三核同一显隐口径；总开关行恒摆（关着也要
+                      // 有地方打开）。
+                      if (PlayerPreferences.bingeEnabled.value &&
+                          widget.eps.length > 1)
+                        const PopupMenuItem(
+                          value: 'binge',
+                          child: Text('进入刷剧模式'),
+                        ),
+                      PopupMenuItem(
+                        value: 'bingeSwitch',
+                        child: Text(
+                          '刷剧模式 · ${PlayerPreferences.bingeEnabled.value ? '开' : '关'}',
+                        ),
                       ),
                     ],
                   ),

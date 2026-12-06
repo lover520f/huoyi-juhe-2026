@@ -54,6 +54,7 @@ class KernelPlayerPage extends StatelessWidget {
     this.shortSeries = false,
     this.aiGenerated = false,
     this.openFullScreen = false,
+    this.startInBinge = false,
     this.popOnFullscreenExit = false,
     this.onAddToShelf,
     this.downloader,
@@ -86,6 +87,10 @@ class KernelPlayerPage extends StatelessWidget {
   final bool shortSeries;
   final bool aiGenerated;
   final bool openFullScreen;
+
+  /// 进页即刷剧（档2 批）：透传给三核页，还要过总开关才生效；
+  /// 切核重建时原样带回，刷剧形态不因切核丢失。
+  final bool startInBinge;
   final bool popOnFullscreenExit;
   final VoidCallback? onAddToShelf;
   final DramaDownloader? downloader;
@@ -125,6 +130,7 @@ class KernelPlayerPage extends StatelessWidget {
       shortSeries: shortSeries,
       aiGenerated: aiGenerated,
       openFullScreen: openFullScreen,
+      startInBinge: startInBinge,
       popOnFullscreenExit: popOnFullscreenExit,
       onAddToShelf: onAddToShelf,
       downloader: downloader,
@@ -164,6 +170,7 @@ class KernelPlayerPage extends StatelessWidget {
           shortSeries: shortSeries,
           aiGenerated: aiGenerated,
           openFullScreen: openFullScreen,
+          startInBinge: startInBinge,
           popOnFullscreenExit: popOnFullscreenExit,
           onAddToShelf: onAddToShelf,
           downloader: downloader,
@@ -194,6 +201,7 @@ class KernelPlayerPage extends StatelessWidget {
         historyStore: historyStore,
         store: store,
         shortSeries: shortSeries,
+        startInBinge: startInBinge,
         onFallbackToExo: (episodeIndex, position) =>
             _replaceWith(context, episodeIndex, position, forceExo: true),
         onSwitchToMdk: (episodeIndex, position) =>
@@ -230,6 +238,7 @@ class KernelPlayerPage extends StatelessWidget {
         historyStore: historyStore,
         store: store,
         shortSeries: shortSeries,
+        startInBinge: startInBinge,
         onFallbackToExo: (episodeIndex, position) =>
             _replaceWith(context, episodeIndex, position, forceExo: true),
         onSwitchKernel: (episodeIndex, position) =>

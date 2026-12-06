@@ -67,6 +67,10 @@ class PlayerEmbedPageActions {
     this.onCycleRotation,
     this.seasonAutoplay,
     this.onSeasonAutoplayChanged,
+    this.bingeSwitchOn = true,
+    this.onBingeSwitchChanged,
+    this.bingeActive = false,
+    this.onToggleBinge,
   });
 
   final String seriesTitle;
@@ -147,6 +151,17 @@ class PlayerEmbedPageActions {
   final String Function()? onCycleRotation;
   final bool? seasonAutoplay;
   final ValueChanged<bool>? onSeasonAutoplayChanged;
+
+  /// 刷剧模式总开关（档2 批）：回调为空 = 当前形态不摆这一行
+  /// （与 pipAutoEnter/kernel 同口径）。开关关着时宿主同时收起
+  /// 下面的刷剧条目（[onToggleBinge] 给空）。
+  final bool bingeSwitchOn;
+  final ValueChanged<bool>? onBingeSwitchChanged;
+
+  /// 刷剧形态条目：非空时菜单摆「进入刷剧模式／退出刷剧模式」
+  /// 一行（文案随 [bingeActive]）；为空不摆行。
+  final bool bingeActive;
+  final VoidCallback? onToggleBinge;
 }
 
 /// 播放信息弹窗的数据（SPEC I1–I9）：取不到的字段留空，弹窗显「—」，
@@ -358,6 +373,7 @@ class _PlayerEmbedMenuBodyState extends State<PlayerEmbedMenuBody> {
   late String? _displayModeLabel = widget.pageActions.displayModeLabel;
   late String? _rotationLabel = widget.pageActions.rotationLabel;
   late bool? _seasonAutoplay = widget.pageActions.seasonAutoplay;
+  late bool _bingeSwitchOn = widget.pageActions.bingeSwitchOn;
 
   PlayerEmbedPageActions get _actions => widget.pageActions;
 
@@ -379,6 +395,17 @@ class _PlayerEmbedMenuBodyState extends State<PlayerEmbedMenuBody> {
             if (mounted) setState(() {});
           },
         ),
+        // 刷剧入口行（档2 批）：总开关关着不摆行（DS 口径：开关
+        // 控制入口显隐）；已在刷剧里时保留行给出路（开关行关掉总
+        // 开关会由宿主连带退刷剧，行随之消失）。
+        if (_actions.onToggleBinge != null &&
+            (_bingeSwitchOn || _actions.bingeActive))
+          _navRow(
+            key: const ValueKey('embed-menu-binge-toggle'),
+            icon: Icons.smart_display_outlined,
+            label: _actions.bingeActive ? '退出刷剧模式' : '进入刷剧模式',
+            onTap: _actions.onToggleBinge,
+          ),
         ValueListenableBuilder<PlayOrderMode>(
           valueListenable: PlayerMenuPreferences.playOrder,
           builder: (context, order, _) => _navRow(
@@ -694,6 +721,17 @@ class _PlayerEmbedMenuBodyState extends State<PlayerEmbedMenuBody> {
             onChanged: (value) {
               setState(() => _pipAutoEnter = value);
               _actions.onPipAutoEnterChanged!(value);
+            },
+          ),
+        if (_actions.onBingeSwitchChanged != null)
+          _switchRow(
+            key: const ValueKey('embed-menu-binge-switch'),
+            icon: Icons.smart_display_outlined,
+            label: '刷剧模式',
+            value: _bingeSwitchOn,
+            onChanged: (value) {
+              setState(() => _bingeSwitchOn = value);
+              _actions.onBingeSwitchChanged!(value);
             },
           ),
         _navRow(

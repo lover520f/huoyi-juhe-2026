@@ -466,21 +466,27 @@ class FilmInlinePlayerState extends State<FilmInlinePlayer>
     });
   }
 
-  Future<void> _openFullscreen() async {
-    if (!_started || !_hasPlayer) {
-      widget.onFullscreen?.call();
-      return;
-    }
-    // 全屏要销毁内嵌这台播放器：悬浮小窗先收，免得占着已销毁的实例。
+  /// 整页交接前的收尾（全屏钮与详情页「刷剧」胶囊共用）：悬浮小
+  /// 窗先收，内联这台播放器存档＋销毁——整页播放器自己建原生实
+  /// 例，两台并存会抢解码器。没起播时无事可做。
+  Future<void> disposePlayerForHandoff() async {
+    if (!_started || !_hasPlayer) return;
     await _stopPip();
-    // 整页播放器自己建一个原生实例：先把内联这台存档 + 销毁，
-    // 不然两台 ExoPlayer 并存会抢解码器。
     await _session.disposePlayer();
     if (!mounted) return;
     setState(() {
       _starting = false;
       _controlsVisible = true;
     });
+  }
+
+  Future<void> _openFullscreen() async {
+    if (!_started || !_hasPlayer) {
+      widget.onFullscreen?.call();
+      return;
+    }
+    await disposePlayerForHandoff();
+    if (!mounted) return;
     widget.onFullscreen?.call();
   }
 

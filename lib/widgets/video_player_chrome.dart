@@ -36,6 +36,7 @@ import 'player/playlet_split_status_bar.dart';
 import 'player/playlet_more_panel_light.dart';
 import 'player/playlet_more_panel_side.dart';
 import 'player/playlet_option_sheet.dart';
+import 'player/binge_chrome_layer.dart';
 import 'player/player_embed_menu.dart';
 import 'player/quality_icon.dart';
 import 'player/player_cover.dart';
@@ -267,6 +268,16 @@ class VideoPlayerChrome extends StatefulWidget {
   /// 补源/集信息）；与 [embedActions] 成对出现。
   final Future<PlayerInfoData> Function()? embedLoadInfo;
 
+  /// 刷剧模式（档2 批）：为真且竖屏整屏时，标准控制层（顶栏/右
+  /// 栏/信息层/运输条/进度条）整体让位给共用的 [BingeChromeLayer]
+  /// 极简皮肤，竖直分页器照旧切集。横屏不进刷剧皮肤（横屏走标准
+  /// 全屏，与 DS「全屏观看」退到标准全屏同义）。宿主（播放页）持
+  /// 状态，进出走 [onExitBinge] 与 embedActions 的刷剧条目。
+  final bool bingeMode;
+
+  /// 退出刷剧（刷剧层顶栏钮）：宿主收状态回普通形态。
+  final VoidCallback? onExitBinge;
+
   const VideoPlayerChrome({
     super.key,
     required this.player,
@@ -335,6 +346,8 @@ class VideoPlayerChrome extends StatefulWidget {
     this.onSeekBarVisibilityChanged,
     this.embedActions,
     this.embedLoadInfo,
+    this.bingeMode = false,
+    this.onExitBinge,
   });
 
   @override
@@ -720,6 +733,18 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
     if (oldWidget.layoutMode != widget.layoutMode) {
       _sidePanelCollapsed = null;
       _bottomPanelCollapsed = false;
+    }
+    // 刷剧进出（档2 批）：进刷剧先把开着的面板/弹层收掉（刷剧层
+    // 常显、与面板互斥）；退刷剧把标准控制亮回来并按原计时收起，
+    // 不留「退回来一片黑」的中间态。
+    if (oldWidget.bingeMode != widget.bingeMode) {
+      if (widget.bingeMode) {
+        if (_panelOpen) _removePanel();
+        _hideTimer?.cancel();
+      } else {
+        _visible = true;
+        _scheduleHide();
+      }
     }
     if (oldWidget.player != widget.player) {
       _listenToPosition();
@@ -2634,6 +2659,9 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
     // 「全屏观看」、只是把手机横过来）时，竖屏信息层/右栏铺在宽屏上会互相
     // 压住，就是「横屏 UI 混乱不对齐」。全屏只是额外加了沉浸式与转向请求。
     final landscape = !compact && window.width > window.height;
+    // 刷剧形态（档2 批）：竖屏整屏才进刷剧皮肤；横屏与分屏盒
+    // 沿用标准控制层（横屏退到标准全屏，与 DS 口径一致）。
+    final bingePortrait = widget.bingeMode && !compact && !landscape;
     // 横屏整屏的上下滑要先拿到设备档位：进横屏时预读一次（分屏在
     // `_syncSplitState` 里同样预读），第一下滑动就能接着当前亮度/音量走。
     if (landscape && !_gesturePrimed && !_gestureReadFailed) {
@@ -2682,7 +2710,7 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
     // 锁定时官方整条控件/清屏链路被吞（fullscreen/d.H6() 与
     // jq3/x.q 的 B4()/G6() 早退），只留锁按钮本身。
     final showChrome = unobstructed && !_clearScreen && !_locked;
-    final controls = _visible && showChrome && !_seeking;
+    final controls = _visible && showChrome && !_seeking && !bingePortrait;
     // 短剧竖屏双击点赞按用户要求移除；单击仍控制播放。
     // 横屏单击切换控件，双击播放继续由横屏配置控制。
     final portraitSeries = widget.shortSeries && !compact && !landscape;
@@ -2714,7 +2742,8 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
         _ready &&
         !_visible &&
         !_seeking &&
-        showChrome;
+        showChrome &&
+        !bingePortrait;
     // seek 栏（带圆点的进度条）在屏与否：三处渲染点（竖屏 video-seek /
     // 横屏底条 / 分屏紧凑条）统一读它。常驻细条只在它不在屏时出现。
     // 竖屏浏览态下 `_visible` 为 false 时 band 还留着 seek 栏，所以判据
@@ -2724,7 +2753,8 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
     final seekBarVisible =
         showChrome &&
         _ready &&
-        (_visible ||
+        (bingePortrait ||
+            _visible ||
             _seeking ||
             (!compact &&
                 !landscapeBar &&
@@ -2753,6 +2783,7 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
     // 必须留出口（见 [_toggleControls] 的同一条不变量）。
     final showTextActions =
         _bottomRateTextVisible &&
+        !bingePortrait &&
         (!_fullScreen || landscape || _clearScreen || controls);
     // 旧底栏清屏/还原只在 pad 配置开启时出现（`jj3/i.java:620-637`）。
     // 手机旧栏项序「清晰度 / 倍速」（bom.xml），清晰度仅多档流在场。
@@ -2768,7 +2799,11 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
             if (_locked) {
               _refreshLockVisibility();
             } else if (!(_doubleTapGuard?.isActive ?? false)) {
-              tapTogglesPlayback ? _togglePlayback() : _toggleControls();
+              // 刷剧形态单击切播放（DS feed 同款：皮肤常显，没有
+              // 「叫回控件」这回事）。
+              (tapTogglesPlayback || bingePortrait)
+                  ? _togglePlayback()
+                  : _toggleControls();
             }
           },
           onDoubleTapDown: (details) =>
@@ -3102,7 +3137,8 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
             (_visible || _seeking || bandVisible) &&
             showChrome &&
             _ready &&
-            !landscapeBar)
+            !landscapeBar &&
+            !bingePortrait)
           Positioned(
             // Controls leave this Stack while seeking. Keep the outer
             // layer keyed so the active drag recognizer survives that
@@ -3185,7 +3221,8 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
             !_playbackRequested &&
             showChrome &&
             _visible &&
-            !_seeking)
+            !_seeking &&
+            !bingePortrait)
           Positioned.fromRect(
             rect: layout.viewport,
             child: IgnorePointer(
@@ -3231,6 +3268,65 @@ class _VideoPlayerChromeState extends State<VideoPlayerChrome>
                   ),
                 ),
               ),
+            ),
+          ),
+        // 刷剧皮肤（档2 批）：竖屏整屏时盖在标准层之上（标准层已
+        // 被 bingePortrait 判据整体收起）；选集面板层仍在其上，刷剧
+        // 里点选集照样开面板。位置走 _timeline 监听，与 seek 预览
+        // 同源（_progressValue 已含拖动预览值）。
+        if (bingePortrait)
+          Positioned.fill(
+            child: ListenableBuilder(
+              listenable: _timeline,
+              builder: (context, _) {
+                final durationMs = math.max(
+                  0,
+                  widget.duration.inMilliseconds,
+                );
+                return BingeChromeLayer(
+                  title: widget.seriesTitle.isNotEmpty
+                      ? widget.seriesTitle
+                      : widget.title,
+                  episodeLabel: widget.episodes.length > 1
+                      ? '第 ${widget.currentIndex + 1} 集'
+                      : '',
+                  episodeCount: widget.episodes.length,
+                  position: Duration(
+                    milliseconds: (durationMs * _progressValue).round(),
+                  ),
+                  duration: widget.duration,
+                  playing: _playbackRequested,
+                  onBack: _back,
+                  onTogglePlay: _togglePlayback,
+                  onSeekChanged: (target) {
+                    if (durationMs <= 0) return;
+                    final fraction = (target.inMilliseconds / durationMs)
+                        .clamp(0.0, 1.0);
+                    if (!_seeking) {
+                      _startSeek(fraction);
+                    } else {
+                      _seekValue.value = fraction;
+                    }
+                  },
+                  onSeeked: (target) {
+                    if (durationMs <= 0 || !_seeking) return;
+                    final fraction = (target.inMilliseconds / durationMs)
+                        .clamp(0.0, 1.0);
+                    unawaited(_finishSeek(fraction));
+                  },
+                  onOpenEpisodes: _openPanel,
+                  onExitBinge: () => widget.onExitBinge?.call(),
+                  rateLabel: _rateChipLabel(_rate),
+                  onCycleRate: () {
+                    final rates = PlayerPreferences.playbackRates;
+                    final current = rates.indexOf(_rate);
+                    final next =
+                        rates[(current + 1) % rates.length];
+                    unawaited(_applyRate(next));
+                  },
+                  onAddToShelf: widget.onAddToShelf,
+                );
+              },
             ),
           ),
         // 分屏盒没有面板语义（见 `_buildStage` 开头）：不拦会随 stage 换父级重建、双 attach。

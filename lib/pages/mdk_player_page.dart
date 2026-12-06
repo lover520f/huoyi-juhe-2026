@@ -21,6 +21,7 @@ import '../services/player_kernel.dart';
 import '../services/player_preferences.dart';
 import '../services/player_tracks.dart';
 import '../services/subtitle_sub_convert.dart';
+import '../widgets/player/binge_chrome_layer.dart';
 import 'package:fqapp/widgets/xp/xp_dialog.dart';
 
 /// MDK 内核的全屏播放页（第三内核批）：经 [KernelPlayerPage] 在
@@ -61,6 +62,7 @@ class MdkPlayerPage extends StatefulWidget {
     this.historyStore,
     this.store,
     this.shortSeries = false,
+    this.startInBinge = false,
     required this.onFallbackToExo,
     required this.onSwitchKernel,
     this.onSourceFailed,
@@ -77,6 +79,10 @@ class MdkPlayerPage extends StatefulWidget {
   final ReaderStore? historyStore;
   final DramaDownloadStore? store;
   final bool shortSeries;
+
+  /// 进页即刷剧（档2 批）：门面透传，还要过总开关才生效（判据
+  /// 与三核共用 [bingeStartActive]）；页内可经「更多」菜单进出。
+  final bool startInBinge;
 
   /// 切回 EXO：参数为当前集下标与当前播放位置，门面据此以全量
   /// 原始参数＋forceExo 重建 PlayerPage 替换本页。
@@ -134,6 +140,12 @@ class _MdkPlayerPageState extends State<MdkPlayerPage>
   /// （放大裁边），菜单里可切回完整显示（留带时底色为黑）。
   bool _fillFrame = true;
   bool _controlsVisible = true;
+
+  /// 刷剧形态（档2 批）：与 MPV 页同口径——进页由
+  /// [MdkPlayerPage.startInBinge]＋总开关决定，形态内控制层换
+  /// 共用刷剧皮肤常显，竖滑切集走共用判定 [bingeSwipeDecision]。
+  bool _bingeMode = false;
+  double _bingeDragDistance = 0;
   Map<String, dynamic>? _saved;
   double _watchedSeconds = 0;
   DateTime? _lastProgressTick;
@@ -146,6 +158,13 @@ class _MdkPlayerPageState extends State<MdkPlayerPage>
     _index = widget.eps.isEmpty
         ? 0
         : widget.startIndex.clamp(0, widget.eps.length - 1);
+    _bingeMode =
+        widget.eps.length > 1 &&
+        bingeStartActive(
+          startInBinge: widget.startInBinge,
+          switchOn: PlayerPreferences.bingeEnabled.value,
+        );
+    unawaited(PlayerPreferences.loadBingeEnabled());
     _sources = EpisodeSourceCache(
       loader: (episode) async => EpisodeSource.fromResponse(
         await (widget.contentLoader?.call(episode) ??
@@ -374,6 +393,7 @@ class _MdkPlayerPageState extends State<MdkPlayerPage>
       await controller.play();
       _applyDefaultSubtitleOnce();
       _pokeControls();
+      _prefetchNextSource(index);
     } catch (error, stack) {
       AppLog.w('mdk', 'MDK 起播失败', error: error, stack: stack);
       if (_disposed || generation != _loadGeneration) return;
@@ -550,11 +570,28 @@ class _MdkPlayerPageState extends State<MdkPlayerPage>
     }
   }
 
+  /// 下一集地址预取（档2 批，仅刷剧形态）：与 MPV 页同口径，走
+  /// EpisodeSourceCache 既有 prefetch，只预取紧挨着的下一集；
+  /// 普通形态不发，保持既有行为。
+  void _prefetchNextSource(int index) {
+    if (!_bingeMode) return;
+    final next = index + 1;
+    if (next < 0 || next >= widget.eps.length) return;
+    unawaited(
+      _sources.prefetch(
+        widget.eps[next],
+        stillWanted: () => !_disposed && _index == index,
+      ),
+    );
+  }
+
   // ── 交互与界面 ─────────────────────────────────────────────
 
   void _pokeControls() {
     if (!_controlsVisible) setState(() => _controlsVisible = true);
     _hideTimer?.cancel();
+    // 刷剧形态控制层常显（DS 口径）：不排自动隐藏。
+    if (_bingeMode) return;
     _hideTimer = Timer(const Duration(seconds: 4), () {
       if (!_disposed && _playing && _errorText == null) {
         setState(() => _controlsVisible = false);
@@ -563,8 +600,37 @@ class _MdkPlayerPageState extends State<MdkPlayerPage>
   }
 
   void _toggleControls() {
+    // 刷剧形态单击切播放（皮肤常显，没有「叫回控件」一说）。
+    if (_bingeMode) {
+      unawaited(_togglePlay());
+      return;
+    }
     setState(() => _controlsVisible = !_controlsVisible);
     if (_controlsVisible) _pokeControls();
+  }
+
+  /// 进出刷剧（档2 批）：与 MPV 页同口径。
+  void _setBingeMode(bool active) {
+    if (_bingeMode == active) return;
+    setState(() => _bingeMode = active);
+    _pokeControls();
+  }
+
+  /// 刷剧竖滑切集（档2 批）：判定走三核共用 [bingeSwipeDecision]，
+  /// 切集走本页既有 [_loadEpisode]。
+  void _onBingeDragEnd(DragEndDetails details) {
+    final decision = bingeSwipeDecision(
+      velocity: details.primaryVelocity ?? 0,
+      totalDistance: _bingeDragDistance,
+      index: _index,
+      episodeCount: widget.eps.length,
+    );
+    _bingeDragDistance = 0;
+    if (decision == BingeSwipe.next) {
+      unawaited(_loadEpisode(_index + 1));
+    } else if (decision == BingeSwipe.previous) {
+      unawaited(_loadEpisode(_index - 1));
+    }
   }
 
   Future<void> _togglePlay() async {
@@ -742,6 +808,17 @@ class _MdkPlayerPageState extends State<MdkPlayerPage>
       backgroundColor: Colors.black,
       body: GestureDetector(
         onTap: _toggleControls,
+        // 刷剧形态才挂竖滑识别器（与 MPV 页同口径）。
+        onVerticalDragStart: _bingeMode
+            ? (_) => _bingeDragDistance = 0
+            : null,
+        onVerticalDragUpdate: _bingeMode
+            ? (details) => _bingeDragDistance += details.primaryDelta ?? 0
+            : null,
+        onVerticalDragEnd: _bingeMode ? _onBingeDragEnd : null,
+        onVerticalDragCancel: _bingeMode
+            ? () => _bingeDragDistance = 0
+            : null,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -809,7 +886,28 @@ class _MdkPlayerPageState extends State<MdkPlayerPage>
                   ],
                 ),
               ),
-            if (_controlsVisible && _errorText == null) ...[
+            if (_bingeMode && _errorText == null)
+              BingeChromeLayer(
+                title: widget.title,
+                episodeLabel: episodeLabel,
+                episodeCount: widget.eps.length,
+                position: _position,
+                duration: _duration,
+                playing: _playing,
+                onBack: () => Navigator.of(context).maybePop(),
+                onTogglePlay: () => unawaited(_togglePlay()),
+                onSeekChanged: (target) =>
+                    setState(() => _position = target),
+                onSeeked: (target) {
+                  unawaited(_controller?.seekTo(target));
+                  _pokeControls();
+                },
+                onOpenEpisodes: () => unawaited(_showEpisodeSheet()),
+                onExitBinge: () => _setBingeMode(false),
+                rateLabel: '${_rate}x',
+                onCycleRate: _cycleRate,
+              )
+            else if (_controlsVisible && _errorText == null) ...[
               _buildTopBar(episodeLabel),
               _buildBottomBar(),
             ],
@@ -1043,6 +1141,15 @@ class _MdkPlayerPageState extends State<MdkPlayerPage>
                       } else if (value == 'fit') {
                         setState(() => _fillFrame = !_fillFrame);
                         _pokeControls();
+                      } else if (value == 'binge') {
+                        _setBingeMode(true);
+                      } else if (value == 'bingeSwitch') {
+                        unawaited(
+                          PlayerPreferences.setBingeEnabled(
+                            !PlayerPreferences.bingeEnabled.value,
+                          ),
+                        );
+                        setState(() {});
                       }
                     },
                     itemBuilder: (context) => [
@@ -1054,6 +1161,19 @@ class _MdkPlayerPageState extends State<MdkPlayerPage>
                       const PopupMenuItem(
                         value: 'kernel',
                         child: Text('播放器内核'),
+                      ),
+                      // 刷剧入口（档2 批）：与 MPV 页同一显隐口径。
+                      if (PlayerPreferences.bingeEnabled.value &&
+                          widget.eps.length > 1)
+                        const PopupMenuItem(
+                          value: 'binge',
+                          child: Text('进入刷剧模式'),
+                        ),
+                      PopupMenuItem(
+                        value: 'bingeSwitch',
+                        child: Text(
+                          '刷剧模式 · ${PlayerPreferences.bingeEnabled.value ? '开' : '关'}',
+                        ),
                       ),
                     ],
                   ),

@@ -73,6 +73,7 @@ import '../widgets/player/playlet_danmaku_loader.dart';
 import '../widgets/player/playlet_danmaku_settings.dart';
 import '../widgets/player/player_persistent_progress.dart';
 import '../widgets/player/player_embed_menu.dart';
+import '../widgets/player/binge_chrome_layer.dart';
 import '../widgets/player/story_player_panel.dart';
 import '../widgets/player/player_feedback.dart';
 import '../widgets/player/player_split_panel.dart';
@@ -143,6 +144,11 @@ class PlayerPage extends StatefulWidget {
   /// 靠这个参数在进页时置全屏态。
   final bool openFullScreen;
 
+  /// 进页即刷剧（档2 批）：详情页「刷剧」胶囊传入；还要过总开关
+  /// （[PlayerPreferences.bingeEnabled]）才生效，开关关着落回普通
+  /// 形态。页内也可经「更多」菜单的刷剧条目随时进出。
+  final bool startInBinge;
+
   /// 借来的全屏页（详情页内嵌播放器交接）：本页只为全屏播放存在，
   /// 退出全屏（底栏全屏键/顶栏返回/系统返回）= 直接退页回详情页，
   /// 由详情页恢复内嵌舞台续播；不落竖屏整页形态（用户 2026-11-27
@@ -186,6 +192,7 @@ class PlayerPage extends StatefulWidget {
     this.shortSeries = false,
     this.aiGenerated = false,
     this.openFullScreen = false,
+    this.startInBinge = false,
     this.popOnFullscreenExit = false,
     this.onAddToShelf,
     this.downloader,
@@ -208,6 +215,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   VoidCallback? _unregisterFairMemoryFlush;
   bool _initVideo = false;
   bool _paging = false;
+
+  /// 刷剧形态（档2 批）：进页由 [PlayerPage.startInBinge]＋总开关
+  /// 决定，页内经「更多」菜单条目随时进出；只影响 chrome 皮肤与
+  /// 手势语义，播放/取流/进度链一律沿现行路。
+  bool _bingeMode = false;
 
   /// 悬浮窗播放中（#24）：应用切后台后画面搬进系统悬浮窗继续播。
   /// 服务在 inactive（仍属前台过渡态）时启动，hidden 确认切后台后显示；
@@ -415,6 +427,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     unawaited(ScreenAwake.set(_screenAwakeOwner, true));
     unawaited(PlayerPreferences.loadFloatingWindow());
     unawaited(PlayerPreferences.loadPipAutoEnter());
+    unawaited(PlayerPreferences.loadBingeEnabled());
     unawaited(_loadPipSupport());
     // 照录屏改造批：菜单偏好（屏显/播放顺序/长按倍速/常驻进度/字幕
     // 样式）进页读一次；播放顺序变化时同步旧自动连播字段（跨季门禁
@@ -424,6 +437,15 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     _index = widget.eps.isEmpty
         ? 0
         : widget.startIndex.clamp(0, widget.eps.length - 1);
+    // 刷剧进页态（档2 批）：宿主请求＋总开关双过才进；总开关的
+    // 异步加载若还没回来，这里读到的内存值可能仍是默认开——与
+    // loadKernel 等既有偏好的读法同口径（默认值即 DS 口径默认开）。
+    _bingeMode =
+        widget.eps.length > 1 &&
+        bingeStartActive(
+          startInBinge: widget.startInBinge,
+          switchOn: PlayerPreferences.bingeEnabled.value,
+        );
     // 入页续播的云端点在下面 [_loadVideo] 的 history 阶段同步读
     // 登录组的缓存（`cachedResumeForSeries`，不发请求）。注意：
     // 播放页不主动调账号服务 `init()`——它在测试区打不开加密箱
@@ -2863,6 +2885,22 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         unawaited(PlayerPreferences.setPipAutoEnter(value));
         setState(() {});
       },
+      bingeSwitchOn: PlayerPreferences.bingeEnabled.value,
+      onBingeSwitchChanged: (value) {
+        unawaited(PlayerPreferences.setBingeEnabled(value));
+        // 总开关关掉时若正在刷剧，一并退出刷剧形态（入口全收的
+        // 状态下不能留一个无名形态在屏上）。
+        if (!value && _bingeMode) {
+          setState(() => _bingeMode = false);
+        } else {
+          setState(() {});
+        }
+      },
+      bingeActive: _bingeMode,
+      onToggleBinge:
+          PlayerPreferences.bingeEnabled.value && widget.eps.length > 1
+          ? () => setState(() => _bingeMode = !_bingeMode)
+          : null,
       kernel: PlayerPreferences.kernel.value,
       onKernelChanged: (value) {
         unawaited(PlayerPreferences.setKernel(value));
@@ -3052,6 +3090,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
       // 信息组装，全形态共用。
       embedActions: _buildEmbedActions(),
       embedLoadInfo: _loadEmbedInfo,
+      bingeMode: _bingeMode,
+      onExitBinge: () => setState(() => _bingeMode = false),
       // 听视频（官方 `jm3.d0.y()`）：暂停视频页播放，打开听书页；关闭时
       // 回传进度写回视频页续看。
       onOpenListenMode: widget.shortSeries && widget.eps.isNotEmpty

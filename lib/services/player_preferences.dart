@@ -81,6 +81,44 @@ class PlayerPreferences {
 
   static const _kernelKey = 'player_kernel_id';
 
+  static const _bingeEnabledKey = 'player_binge_enabled';
+
+  /// 刷剧模式总开关（档2 批，照 DS `Pref.bingeEnabled` 口径，默认
+  /// 开）：关掉后三核播放页都不出现「刷剧」入口（详情页胶囊＋各页
+  /// 面板条目），已在刷剧中的页面不受影响（退出靠刷剧层自己的
+  /// 出口）。起播路由与入口显隐在关键路径上同步读内存值（与内核
+  /// 选择同理，不能 await 读盘）。
+  static final ValueNotifier<bool> bingeEnabled = ValueNotifier<bool>(true);
+  static bool _bingeLoaded = false;
+
+  static Future<void> loadBingeEnabled() async {
+    if (_bingeLoaded) return;
+    _bingeLoaded = true;
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      bingeEnabled.value = preferences.getBool(_bingeEnabledKey) ?? true;
+    } catch (_) {
+      // 异常时退回默认开启
+    }
+  }
+
+  /// 重置测试状态，让下一次 [loadBingeEnabled] 重新读取。
+  @visibleForTesting
+  static void resetBingeEnabledForTest() {
+    _bingeLoaded = false;
+    bingeEnabled.value = true;
+  }
+
+  static Future<void> setBingeEnabled(bool enabled) async {
+    bingeEnabled.value = enabled;
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setBool(_bingeEnabledKey, enabled);
+    } catch (_) {
+      // 忽略持久化失败
+    }
+  }
+
   /// 播放器内核选择（多内核批，默认 EXO）：起播路由在关键路径上
   /// 同步读内存值（与解码器偏好同理，不能 await 读盘）；只有
   /// 全屏播放页按它分流，内嵌/直播/听书不读这个值。
