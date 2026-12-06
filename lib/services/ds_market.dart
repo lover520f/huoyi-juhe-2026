@@ -3,22 +3,14 @@
 /// （`id + md5 + type / category` 登记，与 fxp1 条目两套格
 /// 式）。本文件只管 DS 形态条目的建模与判绿/判红，点装通道
 /// 在市场 store 里按判定分流（apk → 系统安装器
-/// DsAppInstaller；游戏资源包 → 解压落盘 DsResourcePackStore；
-/// 红点只出中文原因）。
+/// DsAppInstaller；红点只出中文原因）。
 
 /// DS 条目兼容判定：usable 绿点可点装；blocked 红点只出原因。
 enum DsEntryCompat { usable, blocked }
 
-/// DS 索引里两条游戏资源包的条目 id（type=source 里的纯数据
-/// 包，与同类型的源码/库包按 id 逐条区分、不按 type 一刀切）：
-/// 内容就是游戏 ROM/jar 文件、零代码零宿主依赖，凡人补一条
-/// 解压落盘通道即可用（DsResourcePackStore），判绿点。
-const Set<String> dsGamePackIds = {'nes-games', 'j2me-games'};
-
 /// 按载荷实质给一条 DS 条目定兼容与原因（纯函数口径，与旧树
 /// 出货结论一致）：
 /// - apk：独立安卓应用，与凡人零耦合 → 可用；
-/// - source 里的游戏资源包（按 id 圈定）→ 可用（解压落盘）；
 /// - import：二进制服务，靠 DS 服务宿主拉子进程管启停探活；
 /// - server：运行时服务，除宿主外还要 Node/PHP 运行时；
 /// - source：源码/库包，靠 DS 本体的 Web 源桥或 QJS 库协议
@@ -28,9 +20,6 @@ const Set<String> dsGamePackIds = {'nes-games', 'j2me-games'};
   required String id,
   required String type,
 }) {
-  if (type == 'source' && dsGamePackIds.contains(id)) {
-    return (compat: DsEntryCompat.usable, reason: '');
-  }
   switch (type) {
     case 'apk':
       return (compat: DsEntryCompat.usable, reason: '');
@@ -87,7 +76,7 @@ class DsMarketEntry {
 
   /// DS 登记的原始 type（apk/import/server/source/live）：
   /// 兼容判定按它走（见 dsCompatFor），界面分流点装通道
-  /// （系统安装器 vs 资源包落盘）也按它与 id 区分。
+  /// 也按它区分。
   final String type;
 
   /// 已解析成绝对地址的下载 URL。
@@ -112,11 +101,6 @@ class DsMarketEntry {
   final String blockReason;
 
   bool get usable => compat == DsEntryCompat.usable;
-
-  /// 游戏资源包（type=source 里的纯数据包，按 id 逐条圈定）：
-  /// 点装走解压落盘通道（DsResourcePackStore），不走系统
-  /// 安装器、也不是源码包那种红点。
-  bool get isGamePack => type == 'source' && dsGamePackIds.contains(id);
 }
 
 /// DS 条目在市场实际可见的：摘掉 DS 侧已下架的，其余全列——
