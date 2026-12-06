@@ -311,11 +311,13 @@ void main() {
       final toggle = find.text('展开 2 条回复');
       await tester.tap(toggle);
       await tester.pumpAndSettle();
-      expect(find.text('回复加载失败，点展开重试'), findsOneWidget);
+      // sync15 对位：失败面改为可点重试按钮（原「点展开重试」纯文本提示），
+      // 入口保留、点入口同样可重新加载的行为不变。
+      expect(find.text('回复加载失败，点击重试'), findsOneWidget);
       expect(toggle, findsOneWidget);
       await tester.tap(toggle);
       await tester.pumpAndSettle();
-      expect(find.text('回复加载失败，点展开重试'), findsNothing);
+      expect(find.text('回复加载失败，点击重试'), findsNothing);
       expect(
         find.textContaining('重新加载的回复', findRichText: true),
         findsOneWidget,
