@@ -369,3 +369,26 @@ class HaikuoFormatException implements Exception {
   @override
   String toString() => message;
 }
+
+/// 界面错误文案净化（本线口径：界面不许露英文异常原文）。
+/// [HaikuoFormatException] 的文案本身就是给用户看的中文，原样保留；
+/// 其它异常先剥一层 `Exception: ` 前缀，剥完是中文人话就保留，
+/// 否则（英文异常原文、堆栈、`Bad state` 一类）换成中文兜底。
+String haikuoUserErrorText(
+  Object error, {
+  String fallback = '操作失败，请稍后重试',
+}) {
+  if (error is HaikuoFormatException) return error.message;
+  var text = error.toString().trim();
+  if (text.startsWith('Exception: ')) {
+    text = text.substring('Exception: '.length).trim();
+  }
+  final hasChinese = RegExp(r'[一-鿿]').hasMatch(text);
+  final looksRaw = RegExp(
+    r'(TypeError|StateError|FormatException|NoSuchMethodError|RangeError'
+    r'|AssertionError|Bad state|Uncaught)',
+  ).hasMatch(text) ||
+      RegExp(r'^[A-Za-z][A-Za-z0-9_.]*(Exception|Error)\s*:').hasMatch(text);
+  if (hasChinese && !looksRaw && !text.contains('\n')) return text;
+  return fallback;
+}

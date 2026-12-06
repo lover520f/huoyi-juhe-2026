@@ -76,7 +76,8 @@ Future<String> fetchPasteText(String url, {http.Client? client}) async {
   } on TimeoutException {
     throw const HaikuoFormatException('云剪贴板取回超时，请稍后重试');
   } catch (error) {
-    throw HaikuoFormatException('云剪贴板取回失败：$error');
+    throw HaikuoFormatException(
+        '云剪贴板取回失败：${haikuoUserErrorText(error, fallback: '请稍后重试')}');
   } finally {
     if (owned) httpClient.close();
   }
@@ -141,6 +142,9 @@ Future<Map<String, dynamic>> handlePasteBridgeRequest(
   } on HaikuoFormatException catch (error) {
     return {'ok': false, 'error': error.message};
   } catch (error) {
-    return {'ok': false, 'error': '云剪贴板操作失败：$error'};
+    return {
+        'ok': false,
+        'error': '云剪贴板操作失败：${haikuoUserErrorText(error, fallback: '请稍后重试')}',
+      };
   }
 }

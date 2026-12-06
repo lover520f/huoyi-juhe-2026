@@ -543,6 +543,24 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
     statusEl.style.display = 'block';
     statusEl.textContent = String(text).slice(0, 3000);
   }
+  // 错误文案净化（本线口径：界面不许露英文异常原文）：规则或引擎抛出的
+  // 原始异常（TypeError 一类英文原文、堆栈帧）只进控制台，界面换中文
+  // 兜底；规则自己给的中文人话（如 setError('解析ID失败')）原样保留，
+  // 只剥一层 'Error:'/'Exception:' 英文前缀再判断。
+  function hkErrText(error) {
+    var raw = '';
+    try {
+      raw = error && error.message ? String(error.message) : String(error == null ? '' : error);
+    } catch (e) { raw = ''; }
+    raw = raw.replace(/\s+/g, ' ').trim();
+    if (!raw) return '执行出错，请稍后重试';
+    try { console.warn('[hk] 原始错误：' + raw); } catch (e2) {}
+    raw = raw.replace(/^(Uncaught\s+)?(Error|Exception)\s*[:：]\s*/, '');
+    if (/^(TypeError|ReferenceError|SyntaxError|RangeError|EvalError|URIError|AggregateError|StateError)\b/.test(raw)) return '执行出错，请稍后重试';
+    if (/\bat\s+[\w$.<]*\s*\(/.test(raw) || raw.indexOf('(eval at') >= 0) return '执行出错，请稍后重试';
+    if (!/[\u4e00-\u9fff]/.test(raw.slice(0, 16))) return '执行出错，请稍后重试';
+    return raw;
+  }
   function toast(msg) { native({ type: 'toast', text: String(msg == null ? '' : msg) }); }
 
   // 完整响应版请求：返回 {body, code, headers}。规则 UA 在此补：
@@ -633,7 +651,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
       xhr.open('GET', query, false);
       xhr.send(null);
     } catch (e) {
-      say('请求失败：' + url + '\n' + e);
+      say('请求失败：' + hkErrText(e));
       return { body: '', code: 0, headers: {}, url: url };
     }
     if (xhr.status !== 200) {
@@ -949,7 +967,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
           var out = fn();
           return out === undefined || out === null ? '' : String(out);
         } catch (error) {
-          say('子页执行失败：' + (error && error.message ? error.message : error));
+          say('子页执行失败：' + hkErrText(error));
           return '';
         }
       }
@@ -1213,7 +1231,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
         var out2 = stmt(inputValue);
         return out2 === undefined || out2 === null ? '' : String(out2);
       } catch (e2) {
-        say('JS 变换失败：' + (e2 && e2.message ? e2.message : e2));
+        say('JS 变换失败：' + hkErrText(e2));
         return String(inputValue == null ? '' : inputValue);
       }
     }
@@ -1230,7 +1248,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
         var stmt = new Function('input', src + '\n;return input;');
         return stmt(inputValue);
       } catch (e2) {
-        say('JS 求值失败：' + (e2 && e2.message ? e2.message : e2));
+        say('JS 求值失败：' + hkErrText(e2));
         return inputValue;
       }
     }
@@ -2394,12 +2412,12 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
         try {
           var out = js(titles[idx]);
           if (typeof out === 'string' && out) openItem({ url: out, title: titles[idx] }, fromDetail);
-        } catch (e) { say('执行失败：' + e); }
+        } catch (e) { say('执行失败：' + hkErrText(e)); }
       } else if (typeof js === 'string' && js) {
         try {
           var res = (0, eval)(js);
           if (typeof res === 'string' && res) openItem({ url: res, title: titles[idx] }, fromDetail);
-        } catch (e) { say('执行失败：' + e); }
+        } catch (e) { say('执行失败：' + hkErrText(e)); }
       }
     };
     el.addEventListener('contextmenu', function (ev) {
@@ -3073,7 +3091,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
             result = evalJsTransform(lazyCode, lazyBase);
           }
           handleLazyResult(result, item, fromDetail);
-        } catch (error) { say('执行失败：' + error); }
+        } catch (error) { say('执行失败：' + hkErrText(error)); }
         finally { if (!lazyQuiet) showPlayLoading(false); }
       });
       return;
@@ -3106,7 +3124,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
             } catch (e) { /* 不是数组就当文本 */ }
             renderText(out);
           }
-        } catch (error) { say('执行失败：' + error); }
+        } catch (error) { say('执行失败：' + hkErrText(error)); }
       });
       return;
     }
@@ -3138,7 +3156,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
               }
               handleLazyResult(entry.fn.apply(null, lazyArgs), item, fromDetail);
             }
-          } catch (error) { say('执行失败：' + error); }
+          } catch (error) { say('执行失败：' + hkErrText(error)); }
           finally { if (!quiet) showPlayLoading(false); }
         });
       }
@@ -3211,7 +3229,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
       return true;
     }
     if (url.indexOf('javascript:') === 0) {
-      try { (0, eval)(url.slice('javascript:'.length)); } catch (e) { say('执行失败：' + e); }
+      try { (0, eval)(url.slice('javascript:'.length)); } catch (e) { say('执行失败：' + hkErrText(e)); }
       return true;
     }
     if (url.indexOf('pics://') === 0) {
@@ -3278,7 +3296,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
       var cCode = cIdx >= 0 ? rest.slice(cIdx + 4) : '';
       if (dialogConfirm(cText, '')) {
         if (cCode) {
-          try { setCurrentInput(cText); (0, eval)(cCode); } catch (e) { say('执行失败：' + e); }
+          try { setCurrentInput(cText); (0, eval)(cCode); } catch (e) { say('执行失败：' + hkErrText(e)); }
         }
       }
       return true;
@@ -3506,7 +3524,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
     try {
       setCurrentInput(path);
       (0, eval)(String(code || ''));
-    } catch (e) { say('执行失败：' + e); }
+    } catch (e) { say('执行失败：' + hkErrText(e)); }
   };
   // ---------- 原生对话框桥 ----------
   // 同步 XHR 打到 Dart /__dialog：用户点完按钮后响应才回来，
@@ -3556,7 +3574,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
       xhr.open('POST', window.location.origin + '/__paste', false);
       xhr.setRequestHeader('Content-Type', 'application/json');
       xhr.send(JSON.stringify(body));
-    } catch (e) { throw new Error('云剪贴板桥接失败：' + e); }
+    } catch (e) { throw new Error('云剪贴板桥接失败：' + hkErrText(e)); }
     if (xhr.status !== 200) throw new Error('云剪贴板桥接失败：HTTP ' + xhr.status);
     var res;
     try { res = JSON.parse(xhr.responseText || 'null'); }
@@ -3584,7 +3602,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
       var ok = dialogConfirm(arg.content || '', arg.title || '');
       var code = ok ? arg.confirm : arg.cancel;
       if (code !== undefined && code !== null && code !== '') {
-        try { (0, eval)(String(code)); } catch (e) { say('执行失败：' + e); }
+        try { (0, eval)(String(code)); } catch (e) { say('执行失败：' + hkErrText(e)); }
       }
       return ok;
     }
@@ -3609,7 +3627,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
       try {
         setCurrentInput(value);
         (0, eval)(String(cfg.js));
-      } catch (e) { say('执行失败：' + e); }
+      } catch (e) { say('执行失败：' + hkErrText(e)); }
     }
   }
   function openSelectDialog(jsonText) {
@@ -3628,7 +3646,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
         setCurrentInput(String(options[idx]));
         var out = (0, eval)(String(cfg.js));
         if (typeof out === 'string' && out) openItem({ url: out });
-      } catch (e) { say('执行失败：' + e); }
+      } catch (e) { say('执行失败：' + hkErrText(e)); }
     }
   }
   function renderText(text) {
@@ -3888,7 +3906,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
           var fn = new Function('input', code);
           var out = fn(inputEl.value);
           if (typeof out === 'string' && out) handleLazyResult(out, it, pageIsDetail);
-        } catch (e) { say('执行失败：' + e); }
+        } catch (e) { say('执行失败：' + hkErrText(e)); }
       };
       btn.addEventListener('click', submit);
       inputEl.addEventListener('keydown', function (ev) {
@@ -4558,7 +4576,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
           var fn = new Function('input', code);
           var out = fn(inputEl.value);
           if (typeof out === 'string' && out) handleLazyResult(out, it, true);
-        } catch (e) { say('执行失败：' + e); }
+        } catch (e) { say('执行失败：' + hkErrText(e)); }
       };
       btn.addEventListener('click', submit);
       inputEl.addEventListener('keydown', function (ev) {
@@ -5302,7 +5320,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
   function requireCache(url, hours) {
     var text = fetchCache(url, hours);
     if (text) {
-      try { (0, eval)(text); } catch (e) { say('远程模块执行失败：' + e); }
+      try { (0, eval)(text); } catch (e) { say('远程模块执行失败：' + hkErrText(e)); }
     }
     return text;
   }
@@ -5343,7 +5361,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
     var hadExports = 'exports' in window;
     var moduleObj = { exports: {} };
     try { window.module = moduleObj; window.exports = moduleObj.exports; } catch (e) {}
-    try { (0, eval)(text); } catch (e) { say('远程模块执行失败：' + e); }
+    try { (0, eval)(text); } catch (e) { say('远程模块执行失败：' + hkErrText(e)); }
     var exported = moduleState.exports;
     moduleState.exports = savedExports;
     try {
@@ -5625,7 +5643,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
         moduleObj, moduleObj.exports, { log: log }, input
       );
     } catch (error) {
-      say('模块加载失败：' + key + '\n' + (error && error.message ? error.message : error));
+      say('模块加载失败（' + key + '）：' + hkErrText(error));
       moduleState.exports = savedExports;
       moduleState.importParam = savedImportParam;
       restoreCrossRule();
@@ -6096,7 +6114,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
       return true;
     } catch (error) {
       listEl.innerHTML = '<div class="error">执行失败：\n' +
-        escapeHtml(error && error.stack ? error.stack : String(error)) + '</div>';
+        escapeHtml(hkErrText(error)) + '</div>';
       // G3：脚本执行失败的页面没有可翻页的列表，清掉上下文，
       // 避免滚到底把旧列表顶回错误页；捕获模式下调用方自理。
       if (!resultCapture) pagingCtx = null;
@@ -6168,7 +6186,7 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
         { exports: {} }, {}, { log: log }
       );
     } catch (error) {
-      say('prerule 执行失败：' + (error && error.message ? error.message : error));
+      say('prerule 执行失败：' + hkErrText(error));
     }
   }
   // storage 种子：规则自带的配置只在键不存在时预置，绝不覆盖
@@ -9553,10 +9571,10 @@ const String haikuoRuntimeHtml = r'''<!doctype html>
   }
 
   window.addEventListener('error', function (event) {
-    say('页面异常：' + (event && event.message ? event.message : ''));
+    say('页面异常：' + hkErrText(event && event.message ? event.message : ''));
   });
   try { boot(); } catch (error) {
-    listEl.innerHTML = '<div class="error">运行失败：' + escapeHtml(error && error.stack ? error.stack : String(error)) + '</div>';
+    listEl.innerHTML = '<div class="error">运行失败：' + escapeHtml(hkErrText(error)) + '</div>';
   }
 })();
 </script>

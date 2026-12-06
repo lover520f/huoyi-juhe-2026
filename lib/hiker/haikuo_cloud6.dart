@@ -100,7 +100,8 @@ Future<HaikuoCloud6Upload> uploadCloud6ShareCode(
   } on TimeoutException {
     throw const HaikuoFormatException('云剪贴板 6 上传超时，请稍后重试');
   } catch (error) {
-    throw HaikuoFormatException('云剪贴板 6 上传失败：$error');
+    throw HaikuoFormatException(
+        '云剪贴板 6 上传失败：${haikuoUserErrorText(error, fallback: '请稍后重试')}');
   } finally {
     if (owned) httpClient.close();
   }

@@ -629,7 +629,7 @@ class HaikuoStore {
       } on HaikuoFormatException catch (error) {
         errors.add(error.message);
       } catch (error) {
-        errors.add('$error');
+        errors.add(haikuoUserErrorText(error));
       }
     }
     throw HaikuoFormatException(
@@ -835,7 +835,9 @@ class HaikuoStore {
     } on HaikuoFormatException {
       rethrow;
     } catch (error) {
-      throw HaikuoFormatException('下载失败：$error');
+      throw HaikuoFormatException(
+        '下载失败：${haikuoUserErrorText(error, fallback: '请稍后重试')}',
+      );
     } finally {
       if (_httpClient == null) client.close();
     }

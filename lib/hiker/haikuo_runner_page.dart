@@ -383,7 +383,7 @@ class _HaikuoRunnerPageState extends State<HaikuoRunnerPage>
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _error = '$error';
+        _error = haikuoUserErrorText(error, fallback: '请稍后重试');
         _loading = false;
       });
     }
@@ -820,7 +820,7 @@ class _HaikuoRunnerPageState extends State<HaikuoRunnerPage>
       await file.writeAsBytes(bytes.takeBytes());
       _snack('已保存：${file.path}');
     } catch (error) {
-      _snack('下载失败：$error');
+      _snack('下载失败：${haikuoUserErrorText(error, fallback: '请稍后重试')}');
     }
   }
 
@@ -994,7 +994,7 @@ class _HaikuoRunnerPageState extends State<HaikuoRunnerPage>
         _snack('已导入 ${result.added.length} 个，更新 ${result.updated.length} 个');
       }
     } catch (error) {
-      _snack('导入失败：$error');
+      _snack('导入失败：${haikuoUserErrorText(error, fallback: '请稍后重试')}');
     }
   }
 
@@ -3170,7 +3170,7 @@ class _HaikuoRunnerPageState extends State<HaikuoRunnerPage>
           'body': '',
           'headers': {},
           'url': target,
-          'error': '$error',
+          'error': haikuoUserErrorText(error, fallback: '网络请求失败，请稍后重试'),
         }),
       );
       await response.close();
