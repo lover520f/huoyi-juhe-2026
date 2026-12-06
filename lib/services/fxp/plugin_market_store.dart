@@ -62,6 +62,8 @@ class MarketPluginEntry {
     this.md5 = '',
     this.pkg,
     this.delisted = false,
+    this.platforms = const [],
+    this.abis = const [],
   });
 
   final String pluginId;
@@ -90,6 +92,15 @@ class MarketPluginEntry {
   /// 下架标记：解析保留、列表不摆（与兼容红绿点是两回事）。
   final bool delisted;
 
+  /// DS 形态条目声明的适用平台（如 ['android'] / ['win32']；
+  /// 四壳统一设备门用，见 [unsupportedReason]）。fxp1 条目无此
+  /// 字段、恒空。
+  final List<String> platforms;
+
+  /// DS 形态条目声明的 CPU 架构（如 ['arm64-v8a'] /
+  /// ['armeabi-v7a']；四壳统一设备门用）。未声明恒空 = 不挑。
+  final List<String> abis;
+
   /// FXPK 二进制包（市场里的 `.exe` 分发名）。
   bool get isFxp => format == 'fxp1' || url.endsWith('.exe');
 
@@ -114,10 +125,23 @@ class MarketPluginEntry {
   /// 装只在这里判，判红必给中文原因。
   String get unsupportedReason {
     if (isDs) {
-      if (category == 'env') {
-        return '运行时组件，靠 DS 的服务宿主运行，凡人暂不支持';
+      // 形态判定（env 规则 + dsCompatFor）先出基础结论；基础结论
+      // 判绿的再过设备门（平台 → 架构，四壳统一判定，与鸿蒙影视/
+      // 鸿蒙同口径）。旧口径完全不看 platforms/abis：现行索引里
+      // win32 独占与 32 位独占条目恰好全被形态门挡下、没出过假
+      // 绿，但登记一变（win32 独占的 apk 条目上架）就会漏绿，
+      // 故把设备门补在判绿出口，红点原因仍以形态判定为准。
+      final base = category == 'env'
+          ? '运行时组件，靠 DS 的服务宿主运行，凡人暂不支持'
+          : dsCompatFor(id: pluginId, type: dsType).reason;
+      if (base.isNotEmpty) return base;
+      if (platforms.isNotEmpty && !platforms.contains('android')) {
+        return '这是 Windows 专用的插件，安卓上装不了';
       }
-      return dsCompatFor(id: pluginId, type: dsType).reason;
+      if (abis.isNotEmpty && !abis.contains('arm64-v8a')) {
+        return '这是给 32 位设备用的插件，凡人只支持 64 位设备，装不了';
+      }
+      return '';
     }
     if (isIdj) return '';
     if (isDataPackage) return '';
@@ -176,6 +200,14 @@ class MarketPluginEntry {
       md5: '${raw['md5'] ?? ''}'.trim().toLowerCase(),
       pkg: pkg.isEmpty ? null : pkg,
       delisted: raw['delisted'] == true,
+      platforms: <String>[
+        if (raw['platforms'] is List)
+          for (final p in raw['platforms'] as List) '$p'.trim(),
+      ],
+      abis: <String>[
+        if (raw['abis'] is List)
+          for (final a in raw['abis'] as List) '$a'.trim(),
+      ],
     );
   }
 }

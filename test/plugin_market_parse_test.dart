@@ -26,6 +26,61 @@ void main() {
     expect(entries.any((e) => e.category == '影视'), isTrue);
   });
 
+  test('DS 条目设备门：win32 独占与 32 位独占在判绿出口被拦', () {
+    MarketPluginEntry entryOf(Map<String, dynamic> raw) =>
+        MarketPluginEntry.fromJson(raw)!;
+    // 形态判绿（apk/app）的 win32 独占条目：设备门拦下，给平台原因。
+    final winOnly = entryOf(<String, dynamic>{
+      'id': 'some-win-app',
+      'name': 'Windows 应用',
+      'type': 'apk',
+      'category': 'app',
+      'md5': 'abc',
+      'url': 'packages/some-win-app.apk',
+      'platforms': ['win32'],
+    });
+    expect(winOnly.installable, isFalse);
+    expect(winOnly.unsupportedReason, contains('Windows'));
+    // 形态判绿（apk/app）的 32 位独占条目：设备门拦下，给架构原因。
+    final arm32Only = entryOf(<String, dynamic>{
+      'id': 'some-arm32-app',
+      'name': '32 位应用',
+      'type': 'apk',
+      'category': 'app',
+      'md5': 'abc',
+      'url': 'packages/some-arm32-app.apk',
+      'platforms': ['android'],
+      'abis': ['armeabi-v7a'],
+    });
+    expect(arm32Only.installable, isFalse);
+    expect(arm32Only.unsupportedReason, contains('32 位'));
+    // 安卓 + arm64 的 apk/app 条目照常判绿，设备门不误伤。
+    final normal = entryOf(<String, dynamic>{
+      'id': 'some-app',
+      'name': '普通应用',
+      'type': 'apk',
+      'category': 'app',
+      'md5': 'abc',
+      'url': 'packages/some-app.apk',
+      'platforms': ['android'],
+      'abis': ['arm64-v8a', 'armeabi-v7a'],
+    });
+    expect(normal.installable, isTrue);
+    // 形态判红的条目原因仍以形态判定为准（设备门不抢原因）。
+    final svc = entryOf(<String, dynamic>{
+      'id': 'some-arm32-svc',
+      'name': '32 位服务',
+      'type': 'import',
+      'category': 'app',
+      'md5': 'abc',
+      'url': 'packages/some-arm32-svc.zip',
+      'platforms': ['android'],
+      'abis': ['armeabi-v7a'],
+    });
+    expect(svc.installable, isFalse);
+    expect(svc.unsupportedReason, contains('服务宿主'));
+  });
+
   test('真实 FXPK 包能解出站点行与 py 载荷', () {
     final bytes = File('test/fixtures/sample_plugin.fxp').readAsBytesSync();
     final parsed = parseFxpPackage(bytes);
